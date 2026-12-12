@@ -1,5 +1,7 @@
 package io.github.xerootg.gemstone.settings
 
+import io.github.xerootg.gemstone.ui.Question
+import io.github.xerootg.gemstone.ui.LocalOverlay
 import android.Manifest
 import android.content.Intent
 import android.net.Uri
@@ -71,6 +73,7 @@ fun AccountScreen(app: GemApp, id: String?, kind: String) {
     val accounts by app.sources.accounts.collectAsState()
     val existing = remember(id) { accounts.firstOrNull { it.id == id } }
     val finish = LocalFinish.current
+    val overlay = LocalOverlay.current
     val scope = rememberCoroutineScope()
     var address by remember { mutableStateOf(existing?.address.orEmpty()) }
     var user by remember { mutableStateOf(existing?.user.orEmpty()) }
@@ -239,8 +242,10 @@ fun AccountScreen(app: GemApp, id: String?, kind: String) {
             if (existing != null) {
                 item(key = "out") {
                     SettingRow("sign out", detail = "forgets this server and its sign-in on this phone") {
-                        app.sources.remove(existing.id)
-                        finish()
+                        overlay.ask(Question("sign out of this server?", "sign out", "this server and its sign-in are forgotten on this phone.") {
+                            app.sources.remove(existing.id)
+                            finish()
+                        })
                     }
                 }
             }

@@ -1,5 +1,6 @@
 package io.github.xerootg.gemstone.chats
 
+import io.github.xerootg.gemstone.ui.Question
 import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -141,7 +142,7 @@ fun ChatLinkRow(app: GemApp, link: ChatLink, entry: AppEntry, modifier: Modifier
                 pinAction(app, pin),
                 MenuAction("edit link") { open(Screen.ChatLinkForm(link.id)) },
                 MenuAction("remove") {
-                    overlay.show("remove ${link.name}?", listOf(MenuAction(REMOVED) { app.chatLinks.remove(link.id) }))
+                    overlay.ask(Question("remove ${link.name}?", "remove it", LinkLost) { app.chatLinks.remove(link.id) })
                 },
             ),
         )
@@ -164,7 +165,7 @@ fun ChatLinkRow(app: GemApp, link: ChatLink, entry: AppEntry, modifier: Modifier
 }
 
 /** What removing a link loses, as its confirmation says. */
-const val REMOVED = "remove it: its link is lost"
+const val LinkLost = "its link is lost."
 
 /** The line for a saved link this version can no longer read as a conversation link. */
 const val NOT_READ = "hold to edit or remove: this link no longer reads as a conversation link"

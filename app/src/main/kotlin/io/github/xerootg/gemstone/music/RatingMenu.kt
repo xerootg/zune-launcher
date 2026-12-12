@@ -25,12 +25,12 @@ fun ratingActions(source: MediaSource, saver: RatingSaver, overlay: OverlayState
 }
 
 // A rating that does not save says so in a menu of its own, with a way to try again, but only
-// when no other menu is open by then: a slow server's answer never takes the place of one the
+// when no other menu or overlay is open by then: a slow server's answer never takes the place of one the
 // owner has since opened. Nothing is tried again unasked; trying again asks a server that has
 // just failed afresh rather than taking its last failure as the answer.
 private fun rate(saver: RatingSaver, overlay: OverlayState, song: Playable, rating: Rating, again: Boolean) {
     saver.set(song.id, rating, again) { trouble ->
-        if (overlay.actions == null) {
+        if (!overlay.isOpen) {
             overlay.show(notSavedLine(trouble), listOf(MenuAction("try again") { rate(saver, overlay, song, rating, again = true) }))
         }
     }

@@ -1,5 +1,7 @@
 package io.github.xerootg.gemstone.settings
 
+import io.github.xerootg.gemstone.ui.Question
+import io.github.xerootg.gemstone.ui.LocalOverlay
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
@@ -103,7 +105,10 @@ private fun SignedIn(nextcloud: Nextcloud, snapshot: Nextcloud.Snapshot, state: 
     if (state.version.isNotBlank() || snapshot.trouble == null) Explain(if (state.version.isBlank()) waiting("reading the server's version…") else "nextcloud ${state.version}", form = true)
     snapshot.trouble?.let { Explain(it, Modifier.announced(), form = true) }
     Spacer(Modifier.height(gemUnits(16f)))
-    SettingRow("sign out", detail = "deletes this phone's app password at the server and here") { nextcloud.signOut() }
+    val overlay = LocalOverlay.current
+    SettingRow("sign out", detail = "deletes this phone's app password at the server and here") {
+        overlay.ask(Question("sign out of nextcloud?", "sign out", "this phone's app password is deleted at the server and here.") { nextcloud.signOut() })
+    }
 }
 
 @Composable

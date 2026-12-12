@@ -1,5 +1,6 @@
 package io.github.xerootg.gemstone.automation
 
+import io.github.xerootg.gemstone.ui.Question
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ShortcutInfo
@@ -71,12 +72,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** What settings says about one kind of command: its add row, and what removing one loses. */
-private class Words(val add: String, val addDetail: String, val removed: String)
+private class Words(val add: String, val addDetail: String, val lost: String)
 
 private fun wordsOf(kind: String) = when (kind) {
-    TASKER_PROVIDER -> Words("add a tasker task", "a task by its name in tasker, run when you tap it", "remove it: the task stays in tasker")
-    SHORTCUT_PROVIDER -> Words("add an app shortcut", "any shortcut an app offers, such as a saved session or a conversation", "remove it: the app keeps its shortcut")
-    else -> Words("add a link", "an address an app on this phone opens, such as the app's own link", "remove it: its address is lost")
+    TASKER_PROVIDER -> Words("add a tasker task", "a task by its name in tasker, run when you tap it", "the task stays in tasker.")
+    SHORTCUT_PROVIDER -> Words("add an app shortcut", "any shortcut an app offers, such as a saved session or a conversation", "the app keeps its shortcut.")
+    else -> Words("add a link", "an address an app on this phone opens, such as the app's own link", "its address is lost.")
 }
 
 /** A command's line with whether it is guarded, for the page; settings says plain as well. */
@@ -149,13 +150,13 @@ fun <T : Command> CommandSettings(app: GemApp, kind: CommandActions<T>, open: (S
             words.add,
             reload = { app.automation.change(kind.store) { reload() } },
             startOver = { app.automation.change(kind.store) { startOver() } },
-            lost = "start over: the saved ${kind.title} are lost",
+            lost = "the saved ${kind.title} are lost.",
         )
         else -> {
             items.forEachIndexed { index, command ->
                 val menu = moveEntries(index, items.size) { by -> app.automation.change(kind.store) { move(command.id, by) } } +
                     MenuAction("remove") {
-                        overlay.show("remove ${command.name}?", listOf(MenuAction(words.removed) { app.automation.remove(kind, command.id) }))
+                        overlay.ask(Question("remove ${command.name}?", "remove it", words.lost) { app.automation.remove(kind, command.id) })
                     }
                 // Why it cannot be started, for one alone (a shortcut gone); a reason for the whole kind is said once above.
                 val why = look?.each?.get(command.id)
@@ -246,7 +247,7 @@ fun UnreadableList(line: String, add: String, reload: () -> Unit, startOver: () 
     SettingRow(add, blocked = "not until the saved ones are read again or dropped") {}
     SettingRow("read them again", onClick = reload)
     SettingRow("start a new list") {
-        overlay.show("start a new list?", listOf(MenuAction(lost, run = startOver)))
+        overlay.ask(Question("start a new list?", "start over", lost, onConfirm = startOver))
     }
 }
 

@@ -24,6 +24,8 @@ import io.github.xerootg.gemstone.automation.webhooks.HOOK_PROVIDER
 import io.github.xerootg.gemstone.motion.HoldTiming
 import io.github.xerootg.gemstone.settings.SettingPage
 import io.github.xerootg.gemstone.ui.GemHoldSheet
+import io.github.xerootg.gemstone.ui.GemOverlayHost
+import io.github.xerootg.gemstone.ui.OverlayKind
 import io.github.xerootg.gemstone.ui.GemPivot
 import io.github.xerootg.gemstone.ui.rememberPivotState
 import io.github.xerootg.gemstone.ui.GemRow
@@ -73,14 +75,16 @@ fun AutomationScreen(app: GemApp, focus: String?, open: (Screen) -> Unit) {
                 }
             }
         }
-        confirming?.let { confirm ->
+        GemOverlayHost(confirming, OverlayKind.Sheet) { confirm, phase, progress ->
             val action = confirm.action
             // A fresh sheet for each confirmation, so a code typed for one door is never there for another.
             key(confirm) {
                 GemHoldSheet(
+                    phase,
+                    progress,
                     title = "${action.verb} ${action.name.lowercase()}?",
                     holdLabel = "hold to ${action.verb}",
-                    note = "press and hold until it fills; letting go sooner does nothing",
+                    note = "press and hold for a second; letting go sooner does nothing",
                     askCode = action.needsCode,
                     onConfirmed = { code ->
                         confirming = null

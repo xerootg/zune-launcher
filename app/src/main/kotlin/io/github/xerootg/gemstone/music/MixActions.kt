@@ -94,7 +94,7 @@ class MixActions(
                 val started = mixes.start(seed)
                 if (overlay.actions !== waiting) return@launch
                 if (started is MixStart.Started) {
-                    overlay.dismiss()
+                    overlay.close()
                     mixes.play(started, play)
                 } else {
                     val again = (started as? MixStart.Refused)?.trouble?.retryable == true
@@ -103,7 +103,7 @@ class MixActions(
                 }
             } finally {
                 // The page was left while asking: its menu goes too, rather than wait for nothing.
-                if (overlay.actions === waiting) overlay.dismiss()
+                if (overlay.actions === waiting) overlay.close()
             }
         }
     }

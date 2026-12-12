@@ -72,7 +72,7 @@ internal class MarketActions(
             val songs = try {
                 tracksOf(provider, album)
             } catch (e: CancellationException) {
-                if (overlay.actions === waiting) overlay.dismiss()
+                if (overlay.actions === waiting) overlay.close()
                 throw e
             }
             if (overlay.actions !== waiting) return@launch

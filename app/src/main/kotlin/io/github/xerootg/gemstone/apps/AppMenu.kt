@@ -54,8 +54,8 @@ suspend fun showAppMenu(app: GemApp, overlay: OverlayState, open: (Screen) -> Un
     val until = SystemClock.uptimeMillis() + ShortcutWaitMs
     val shortcuts = asked.awaitUntil(until) ?: emptyList<ShortcutInfo>()
     val talks = talking.awaitUntil(until) ?: false
-    // A later hold, or another menu opened meanwhile, wins over this one.
-    if (request != latestMenu || overlay.actions != null) return
+    // A later hold, or another menu or overlay opened meanwhile, wins over this one.
+    if (request != latestMenu || overlay.isOpen) return
     val actions = ArrayList<MenuAction>()
     for (shortcut in shortcuts) {
         val label = shortcut.shortLabel?.toString()?.takeIf { it.isNotBlank() } ?: continue

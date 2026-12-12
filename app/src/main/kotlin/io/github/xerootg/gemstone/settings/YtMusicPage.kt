@@ -1,5 +1,7 @@
 package io.github.xerootg.gemstone.settings
 
+import io.github.xerootg.gemstone.ui.Question
+import io.github.xerootg.gemstone.ui.LocalOverlay
 import android.annotation.SuppressLint
 import android.view.ContextThemeWrapper
 import android.view.View
@@ -22,7 +24,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -62,14 +63,17 @@ private const val SignInWarning = "this is not an official sign-in. it keeps a s
 
 private const val SwitchOnFirst = "switch youtube music or youtube videos on first."
 
+private const val SignOutDeletes = "signing out deletes the session from this phone."
+private const val SwitchOffSignsOut = "switching both off also signs you out, deleting the session from this phone."
+
 internal const val NoWebView = "this phone's web view cannot be used right now: update or enable android system webview, then try again."
 
 /**
  * The YouTube settings page: what it is, separate on/off switches for YouTube Music and YouTube
  * videos, and one shared optional sign-in under them. Switching the last active one off while
- * signed in asks once, in one line, since having both off also signs out. Signed in, the page
- * names the account and offers sign out, and once after signing in asks whether to send the
- * ratings the phone holds of YouTube Music's songs to the account.
+ * signed in asks first, since having both off also signs out. Signed in, the page names the
+ * account and offers sign out, which asks first too, and once after signing in asks whether to
+ * send the ratings the phone holds of YouTube Music's songs to the account.
  */
 @Composable
 internal fun YtMusicSettings(app: GemApp, open: (Screen, HeroOrigin?) -> Unit) {
@@ -81,50 +85,33 @@ internal fun YtMusicSettings(app: GemApp, open: (Screen, HeroOrigin?) -> Unit) {
     val state by account.state.collectAsState()
     // While the sealed session is still being opened it may be there, so turning both off asks first then too.
     val mayBeSignedIn = state !is YtMusicAccount.State.SignedOut
-    // Which switch was tapped off while it was the only one on and the account may be signed in.
-    var confirmOff by rememberSaveable { mutableStateOf<String?>(null) }
+    val overlay = LocalOverlay.current
+    // Switching off the only one on while the account may be signed in signs out too, so it asks first.
+    fun switchOff(which: String, last: Boolean, off: () -> Unit) {
+        if (last && mayBeSignedIn) {
+            overlay.ask(Question("switch youtube $which off?", "switch off and sign out", SwitchOffSignsOut) {
+                account.signOut()
+                off()
+            })
+        } else {
+            off()
+        }
+    }
     Explain(YtHint)
     Spacer(Modifier.height(gemUnits(8f)))
     Explain(YtMusicDetail)
     ChoiceGroup {
-        SettingRow("on", selected = musicOn, spoken = "youtube music, on") {
-            confirmOff = null
-            prefs.chooseYtMusic(true)
-        }
+        SettingRow("on", selected = musicOn, spoken = "youtube music, on") { prefs.chooseYtMusic(true) }
         SettingRow("off", selected = !musicOn, spoken = "youtube music, off") {
-            if (musicOn && !videosOn && mayBeSignedIn) {
-                confirmOff = "music"
-            } else {
-                confirmOff = null
-                prefs.chooseYtMusic(false)
-            }
+            switchOff("music", last = musicOn && !videosOn) { prefs.chooseYtMusic(false) }
         }
     }
     Spacer(Modifier.height(gemUnits(12f)))
     Explain(YtVideosDetail)
     ChoiceGroup {
-        SettingRow("on", selected = videosOn, spoken = "youtube videos, on") {
-            confirmOff = null
-            prefs.chooseYtVideos(true)
-        }
+        SettingRow("on", selected = videosOn, spoken = "youtube videos, on") { prefs.chooseYtVideos(true) }
         SettingRow("off", selected = !videosOn, spoken = "youtube videos, off") {
-            if (videosOn && !musicOn && mayBeSignedIn) {
-                confirmOff = "videos"
-            } else {
-                confirmOff = null
-                prefs.chooseYtVideos(false)
-            }
-        }
-    }
-    val pending = confirmOff
-    val stillLast = (pending == "music" && musicOn && !videosOn) || (pending == "videos" && videosOn && !musicOn)
-    if (stillLast && mayBeSignedIn) {
-        Spacer(Modifier.height(gemUnits(8f)))
-        Explain("switching both off also signs you out, deleting the session from this phone.", Modifier.announced())
-        SettingRow("switch off and sign out") {
-            confirmOff = null
-            account.signOut()
-            if (pending == "music") prefs.chooseYtMusic(false) else prefs.chooseYtVideos(false)
+            switchOff("videos", last = videosOn && !musicOn) { prefs.chooseYtVideos(false) }
         }
     }
     Spacer(Modifier.height(gemUnits(16f)))
@@ -137,10 +124,7 @@ internal fun YtMusicSettings(app: GemApp, open: (Screen, HeroOrigin?) -> Unit) {
                 else -> "likes and dislikes go to your account, and your library and picks show in the marketplace."
             }
             Explain("signed in as ${now.name}. $scopeNote")
-            SettingRow("sign out") {
-                confirmOff = null
-                account.signOut()
-            }
+            SettingRow("sign out") { overlay.ask(Question("sign out of youtube?", "sign out", SignOutDeletes) { account.signOut() }) }
             if (musicOn) RatingOffer(account)
         }
         is YtMusicAccount.State.SignedOut -> {

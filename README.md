@@ -29,7 +29,7 @@ with Jetpack Compose. Licensed under the GNU GPL v3.
   address or a token can be copied from another app. A typed token, password or passphrase is
   held in memory only and is gone if the phone closes the launcher meanwhile.
 - **Apps**: every launchable app across profiles, grouped by letter. Drag along the index on
-  the right edge to run through the alphabet, tap a letter marker for the letter picker (its first tile, "back", closes it), type
+  the right edge to run through the alphabet, tap a letter marker for the letter picker (its first tile, "back", closes it; every lettered list, such as the library's and contacts, has the same), type
   in the search row to filter, long-press for pin, rename, hide, app info and uninstall.
   A new name is the launcher's own label for the app, kept per app and profile and used
   wherever the launcher shows it; saving an empty name gives back the app's own, and
@@ -445,8 +445,8 @@ with Jetpack Compose. Licensed under the GNU GPL v3.
   now); nothing is sent without that yes, and only to the account it was given for. An offer left unanswered
   when the app stops is asked again when it starts; one whose ratings could not all be sent is asked again at
   the next sign-in. Sign out deletes the session from the phone, wipes the browser
-  view again and drops every answer and rating from the account; switching YouTube Music off signs out too,
-  after one line asking. A session the service stops accepting (a 401, or an answer made for nobody signed in) is dropped at once, the call made again
+  view again and drops every answer and rating from the account; switching YouTube Music off signs out too.
+  Both ask first. A session the service stops accepting (a 401, or an answer made for nobody signed in) is dropped at once, the call made again
   anonymously, and settings says "signed out by the service: sign in again"; a sign-in the service no longer
   answers as expected says "this provider needs an update". The session is left out of backups and never
   reaches the log, a notification, the media session or a queued item. Google's and YouTube's hosts trust only
@@ -690,7 +690,8 @@ with Jetpack Compose. Licensed under the GNU GPL v3.
   on the app, its signing key, the phone or its key store. Sign-ins are opened from the key store
   only while the file is made, and go back into the importing install's key store before
   anything is written. Import asks for the file and the passphrase, then shows one page of what
-  the file would put in place, counted by area with nothing secret shown; confirming replaces
+  the file would put in place, counted by area with nothing secret shown; confirming, and answering
+  yes when it asks once more, replaces
   what is set up (nothing is merged) and restarts the launcher, which writes it before anything
   reads a setting, then opens the backup page with a line saying how it went. Font files picked
   for the typeface are not in the file: when the file has them chosen, both pages say to pick
@@ -920,7 +921,14 @@ toward you), not sideways.
   past 264 units a second, or a drag past its threshold, goes on and runs out what is left at
   the pace of a whole 19-frame step; anything less settles back softly. `gemSnapFling` applies
   it to a pager.
-- Context menu and letter picker overlays with their own short arrivals.
+- `ui/Overlay.kt`: one lifecycle for every overlay. `GemOverlayHost` keeps an overlay drawn
+  while it opens, stands open and closes (`OverlayPhase`), on an `OverlayClock` that runs over
+  the kind's opening and back over its close; once closing starts it takes no touches, which
+  reach the page under it. `OverlayState.close(then)` runs what was chosen at the start of the
+  close, so a pressed entry's dip still shows. The kinds: the context menu (its panel reaching
+  the foot of the screen), the letter picker every lettered list opens from its markers, and
+  sheets rising from the foot (the hold-to-confirm sheet and the yes-or-no `GemConfirmSheet`,
+  which `OverlayState.ask` opens) on one panel and one button.
 
 No Material components are used.
 

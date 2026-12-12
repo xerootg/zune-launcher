@@ -55,9 +55,6 @@ class TextRolesRuleTest {
             "music/MusicRows.kt#TileTitle", // a tile's name
             "pictures/ViewerControls.kt#ViewerControls", // the share strip's line, placed over the picture
             "ui/Components.kt#GemRow", // a row's second line
-            "ui/HoldSheet.kt#GemHoldSheet", // the confirmation's line under its title
-            "ui/HoldSheet.kt#SheetButton", // a button's label
-            "ui/HoldSheet.kt#HoldControl", // a control's label
             "ui/ItemPage.kt#GemItemPage", // an item page's second title line
             "ui/TextRoles.kt#StatusType", // the status role's own type
         )

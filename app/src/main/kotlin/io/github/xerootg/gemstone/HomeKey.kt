@@ -28,7 +28,7 @@ internal fun applyHomePress(
 ) {
     val keepsForm = navigator.top.screen is Screen.Form
     val action = homePress(navigator.atRoot, home.quickListOpen, queued, press.wasInFront, keepsForm)
-    if (action != HomePressAction.Stay || navigator.atRoot) overlay.dismiss()
+    if (action != HomePressAction.Stay || navigator.atRoot) overlay.close()
     when (action) {
         HomePressAction.PopToMenu -> navigator.popToRoot()
         HomePressAction.CloseQuickList -> scope.launch { home.close() }

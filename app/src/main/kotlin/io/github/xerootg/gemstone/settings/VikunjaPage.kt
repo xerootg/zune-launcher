@@ -1,5 +1,7 @@
 package io.github.xerootg.gemstone.settings
 
+import io.github.xerootg.gemstone.ui.Question
+import io.github.xerootg.gemstone.ui.LocalOverlay
 import android.annotation.SuppressLint
 import android.os.Handler
 import android.os.Looper
@@ -129,10 +131,13 @@ private fun SignedIn(vikunja: Vikunja, state: VikunjaAccount.State.SignedIn) {
     }
     if (projects.isEmpty()) Explain("your projects show here once they have been read.")
     Spacer(Modifier.height(gemUnits(16f)))
+    val overlay = LocalOverlay.current
     SettingRow("sign out", detail = "ends this session at the server and forgets your tasks on this phone") {
-        // Started even if the page goes in the same instant. Signing out turns this page into
-        // the signed-out form, where signing in again starts.
-        scope.launch(start = CoroutineStart.ATOMIC) { vikunja.signOut() }
+        overlay.ask(Question("sign out of vikunja?", "sign out", "this session ends at the server and your tasks are forgotten on this phone.") {
+            // Started even if the page goes in the same instant. Signing out turns this page into
+            // the signed-out form, where signing in again starts.
+            scope.launch(start = CoroutineStart.ATOMIC) { vikunja.signOut() }
+        })
     }
 }
 

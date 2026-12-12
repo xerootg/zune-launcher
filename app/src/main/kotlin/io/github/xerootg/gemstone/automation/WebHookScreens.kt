@@ -1,5 +1,6 @@
 package io.github.xerootg.gemstone.automation
 
+import io.github.xerootg.gemstone.ui.Question
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -85,14 +86,14 @@ fun WebHookSettings(app: GemApp, open: (Screen, HeroOrigin?) -> Unit) {
             "add a web hook",
             reload = { app.automation.change { reload() } },
             startOver = { app.automation.change { startOver() } },
-            lost = "start over: the saved web hooks are lost",
+            lost = "the saved web hooks are lost.",
         )
         else -> {
             hooks.forEachIndexed { index, hook ->
                 val menu = moveEntries(index, hooks.size) { by -> app.automation.change { move(hook.id, by) } } +
                     // Asked once more, since a removed hook's address and headers cannot be had back.
                     MenuAction("remove") {
-                        overlay.show("remove ${hook.name}?", listOf(MenuAction("remove it: its address, headers and body are lost") { app.automation.remove(hook.id) }))
+                        overlay.ask(Question("remove ${hook.name}?", "remove it", "its address, headers and body are lost.") { app.automation.remove(hook.id) })
                     }
                 key(hook.id) {
                     SettingLink(hook.name, key = hook.id, detail = shownAddress(hook.address) + if (hook.guarded) " · guarded" else " · plain", onLongClick = { overlay.show(hook.name, menu) }, holdLabel = "move or remove") {

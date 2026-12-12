@@ -94,7 +94,8 @@ enum class EntryKind(val options: KeyboardOptions, val oneLine: Boolean) {
  * literal text wrap onto as many lines as they need, and the enter key starts a new line: it
  * never acts on what was typed, so nothing is sent by a stray press of enter. The other [kind]s
  * are one line, for a form; a [EntryKind.Search] box hands what was typed to [onSearch] when the
- * keyboard's search key is pressed.
+ * keyboard's search key is pressed. Not [enabled], it looks the same but takes no touch, focus or
+ * typing, for a box on something that is leaving.
  */
 @Composable
 fun GemTextBox(
@@ -108,6 +109,7 @@ fun GemTextBox(
     style: TextStyle = GemType.Entry,
     onSearch: () -> Unit = {},
     readOnly: Boolean = false,
+    enabled: Boolean = true,
 ) {
     val lines = if (kind.oneLine) 1 else minLines
     val secret = kind == EntryKind.Secret
@@ -129,6 +131,7 @@ fun GemTextBox(
         value = value,
         onValueChange = onValueChange,
         readOnly = readOnly,
+        enabled = enabled,
         textStyle = shown.forField(),
         cursorBrush = SolidColor(palette.accent),
         minLines = lines,

@@ -1,5 +1,7 @@
 package io.github.xerootg.gemstone.settings
 
+import io.github.xerootg.gemstone.ui.Question
+import io.github.xerootg.gemstone.ui.LocalOverlay
 import android.annotation.SuppressLint
 import android.view.ContextThemeWrapper
 import android.view.View
@@ -70,6 +72,7 @@ fun KeepAccountScreen(app: GemApp, open: (Screen, HeroOrigin?) -> Unit) {
     val account = app.keepAccount
     val state by account.state.collectAsState()
     val scope = rememberCoroutineScope()
+    val overlay = LocalOverlay.current
     SettingPageFrame("google keep") {
         Explain(KeepWarning)
         Spacer(Modifier.height(gemUnits(16f)))
@@ -77,7 +80,7 @@ fun KeepAccountScreen(app: GemApp, open: (Screen, HeroOrigin?) -> Unit) {
             KeepAccount.State.Opening -> Unit
             is KeepAccount.State.SignedIn -> {
                 Explain("signed in as ${now.email}. your notes and checklists show under lists on the calendar page.")
-                SettingRow("sign out") { scope.launch { account.signOut() } }
+                SettingRow("sign out") { overlay.ask(Question("sign out of google keep?", "sign out") { scope.launch { account.signOut() } }) }
             }
             is KeepAccount.State.SignedOut -> {
                 now.line?.let { Explain(it, Modifier.announced()) }

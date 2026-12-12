@@ -1,6 +1,5 @@
 package io.github.xerootg.gemstone.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -12,68 +11,47 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.util.lerp
-import androidx.compose.animation.core.tween
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.Animatable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import io.github.xerootg.gemstone.motion.LocalBack
 import io.github.xerootg.gemstone.motion.GemMotion
 import io.github.xerootg.gemstone.motion.LocalTransition
 import io.github.xerootg.gemstone.motion.LocalTilt
 import io.github.xerootg.gemstone.motion.Phase
 import io.github.xerootg.gemstone.motion.Settle
-import io.github.xerootg.gemstone.motion.rememberArrival
 import io.github.xerootg.gemstone.motion.turnInDepth
 import io.github.xerootg.gemstone.motion.units
 import io.github.xerootg.gemstone.motion.Moves
@@ -370,200 +348,3 @@ private fun said(description: String, clickLabel: String?, tap: () -> Unit, hold
         if (hold != null) onLongClick { hold(); true }
         if (!enabled) disabled()
     }
-
-/**
- * One entry of a context menu. [blocked] says why it cannot be used, and how to make it usable.
- * [hold], where given, is what holding the entry does: it opens a further menu about that entry,
- * which [holdLabel] names for screen readers. [live] marks a reason that may change while the
- * menu is open (through [OverlayState.update]), so screen readers read the new one out. [info]
- * marks an entry that is only a line to read, never a thing to tap: it is drawn greyed with its
- * [blocked] text as any unusable entry is, but read out as one plain line, not as a disabled button.
- */
-class MenuAction(
-    val label: String,
-    val blocked: String? = null,
-    val hold: (() -> Unit)? = null,
-    val holdLabel: String? = null,
-    val live: Boolean = false,
-    val info: Boolean = false,
-    val run: () -> Unit,
-)
-
-/** One full-screen overlay at a time: a context menu of actions for the long-pressed thing. */
-class OverlayState {
-    var title by mutableStateOf("")
-        private set
-    var actions by mutableStateOf<List<MenuAction>?>(null)
-        private set
-
-    // Goes up with every menu shown, so a menu changed in place keeps its panel; see [update].
-    var opened by mutableIntStateOf(0)
-        private set
-
-    fun show(title: String, actions: List<MenuAction>) {
-        this.title = title
-        this.actions = actions
-        opened++
-    }
-
-    /**
-     * Changes the open menu's entries in place: the panel stays without arriving again, and each
-     * entry keeps its place, so a [MenuAction.live] reason reads as changed rather than new.
-     * Does nothing when no menu is open.
-     */
-    fun update(actions: List<MenuAction>) {
-        if (this.actions != null) this.actions = actions
-    }
-
-    fun dismiss(): Boolean {
-        val open = actions != null
-        actions = null
-        return open
-    }
-}
-
-val LocalOverlay = staticCompositionLocalOf { OverlayState() }
-
-/**
- * How much larger than the screen a dimming scrim is drawn. It turns with the screen as a card,
- * and at the full turn the far edge draws up to about 3% nearer the middle; a screen-sized scrim
- * would leave a strip of undimmed content there.
- */
-const val ScrimOvershoot = 1.1f
-
-/**
- * Context menu: the screen dims a little and a light panel slides up into place near the top
- * while it unrolls downward.
- */
-@Composable
-fun GemMenuOverlay(state: OverlayState) {
-    val actions = state.actions ?: return
-    // A menu opened from another one's entry arrives afresh in its place; one updated stays.
-    key(state.opened) { MenuPanel(state, actions) }
-}
-
-// The menu's places, in units: where the panel rests, the title's line top within its first 36
-// units (its line centred on an 18-unit slot 8 below the panel's top), where an entry's name and
-// a blocked entry's reason hang from within the entry, and an entry's least height.
-private const val MenuTop = 80f
-private const val MenuTitleRoom = 36f
-private const val MenuTitleTop = 4.5f
-private const val MenuEntryTop = 12f
-private const val MenuReasonTop = 30f
-private const val MenuEntryHeight = 48f
-
-/**
- * How bright a blocked entry's reason is. The reason is small and light, so it stands brighter
- * than a detail line would, to be read on either panel.
- */
-const val ReasonAlpha = 0.8f
-
-@Composable
-private fun MenuPanel(state: OverlayState, actions: List<MenuAction>) {
-    val palette = LocalPalette.current
-    val arrival = rememberArrival()
-    val slide = gemUnits(40f)
-    Box(
-        Modifier
-            .fillMaxSize()
-            .graphicsLayer {
-                alpha = Settle.Standard.transform(arrival())
-                scaleX = ScrimOvershoot
-                scaleY = ScrimOvershoot
-            }
-            // Light enough that the page stays readable behind the panel.
-            .background(palette.background.copy(alpha = 0.4f))
-            .clickable(remember { MutableInteractionSource() }, indication = null) { state.dismiss() },
-    )
-    Column(
-        Modifier
-            // Ends above the navigation bar, so a long menu's last entries are never under it. Only
-            // the bottom: on its side the panel still reaches both edges, as the scrim does.
-            .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
-            .padding(top = gemUnits(MenuTop))
-            .fillMaxWidth()
-            .graphicsLayer {
-                val e = Settle.Standard.transform(arrival())
-                translationY = slide.toPx() * (1f - e)
-                alpha = e
-            }
-            .drawWithContent {
-                val e = Settle.Standard.transform(arrival())
-                clipRect(bottom = size.height * e) { this@drawWithContent.drawContent() }
-            }
-            .lightPanel(palette)
-            // On a short screen (a phone on its side) a long menu scrolls inside the panel, so
-            // every action can still be reached.
-            .verticalScroll(rememberScrollState()),
-    ) {
-        Box(Modifier.fillMaxWidth().height(gemUnits(MenuTitleRoom))) {
-            GemText(
-                state.title,
-                GemType.MenuTitle,
-                Modifier.padding(horizontal = gemUnits(8f)).hangFrom(MenuTitleTop, GemType.MenuTitle),
-                color = palette.accentOnText,
-            )
-        }
-        for (action in actions) MenuEntry(action, palette) { state.dismiss() }
-    }
-}
-
-/**
- * One entry of the menu, 48 units tall, its name hanging 12 down. Pressed, the name dips to 0.2
- * at the touch and comes back over seven frames; nothing is drawn behind it. An entry that cannot
- * be used stays where it is, greyed, its reason hanging at a fixed place under the name so every
- * name keeps the same place in its entry; the entry grows below to hold the reason.
- */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun MenuEntry(action: MenuAction, palette: GemPalette, dismiss: () -> Unit) {
-    val usable = action.blocked == null && !action.info
-    val source = remember { MutableInteractionSource() }
-    val pressed by source.collectIsPressedAsState()
-    val dip = remember { Animatable(0f) }
-    LaunchedEffect(pressed) {
-        if (pressed) dip.snapTo(1f) else dip.animateTo(0f, tween(GemMotion.frames(7), easing = LinearEasing))
-    }
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = gemUnits(MenuEntryHeight))
-            .then(
-                if (action.info) {
-                    Modifier.clearAndSetSemantics { contentDescription = listOfNotNull(action.label, action.blocked).joinToString(": ") }
-                } else {
-                    Modifier.combinedClickable(
-                        interactionSource = source,
-                        indication = null,
-                        enabled = usable,
-                        onLongClickLabel = action.holdLabel,
-                        onLongClick = action.hold,
-                    ) {
-                        dismiss()
-                        action.run()
-                    }
-                },
-            )
-            .padding(horizontal = gemUnits(8f)),
-    ) {
-        GemText(
-            action.label,
-            GemType.MenuEntry,
-            Modifier.hangFrom(MenuEntryTop, GemType.MenuEntry).graphicsLayer { alpha = 1f - 0.8f * dip.value },
-            color = palette.background.copy(alpha = if (usable) 1f else 0.4f),
-        )
-        if (action.blocked != null) {
-            GemText(
-                action.blocked,
-                GemType.Sub,
-                // Only a reason that may change while the menu is open is a live region, so the
-                // rest are read once, as the menu opens.
-                Modifier.hangFrom(MenuReasonTop, GemType.Sub).padding(bottom = gemUnits(8f)).then(
-                    if (action.live) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier,
-                ),
-                color = palette.background.copy(alpha = ReasonAlpha),
-                maxLines = AllLines,
-            )
-        }
-    }
-}

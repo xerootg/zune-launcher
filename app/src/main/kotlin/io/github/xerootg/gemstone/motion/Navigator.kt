@@ -228,7 +228,20 @@ class GemNavigator<S>(
  * parts, and a second tap there would act twice. Both pages of a flip get it too, and so does
  * any part of a screen while it cannot be seen (see [gemMotion]).
  */
-internal fun Modifier.ignoreInput(): Modifier = composed {
+internal fun Modifier.ignoreInput(): Modifier = unreachable()
+    .pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+        }
+    }
+
+/**
+ * Every way in but touch closed: the part leaves the accessibility tree, keyboard focus cannot
+ * move into it and lets go of anything on it that held it, and keys that would press something on
+ * it stop here (back, volume and media keys still go through). Touches are left to the caller, to
+ * swallow ([ignoreInput]) or let pass.
+ */
+internal fun Modifier.unreachable(): Modifier = composed {
     val focus = LocalFocusManager.current
     // Seen when the block arrives as well as on later changes, so focus already inside goes too.
     onFocusChanged { if (it.hasFocus) focus.clearFocus(force = true) }
@@ -237,11 +250,6 @@ internal fun Modifier.ignoreInput(): Modifier = composed {
 }
     .clearAndSetSemantics {}
     .onPreviewKeyEvent { pressesSomething(it.key) }
-    .pointerInput(Unit) {
-        awaitPointerEventScope {
-            while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
-        }
-    }
 
 /** The keys that act on what has focus, which a page that must not act swallows. */
 internal fun pressesSomething(key: Key): Boolean = key in ActivationKeys

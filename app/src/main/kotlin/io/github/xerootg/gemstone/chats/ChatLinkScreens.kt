@@ -1,5 +1,6 @@
 package io.github.xerootg.gemstone.chats
 
+import io.github.xerootg.gemstone.ui.Question
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -70,13 +71,13 @@ fun ChatLinkSettings(app: GemApp, open: (Screen, HeroOrigin?) -> Unit) {
             ADD,
             reload = { scope.launch { app.chatLinks.reload() } },
             startOver = { scope.launch { app.chatLinks.startOver() } },
-            lost = "start over: the saved conversation links are lost",
+            lost = "the saved conversation links are lost.",
         )
         else -> {
             list.forEachIndexed { index, link ->
                 val menu = moveEntries(index, list.size) { by -> scope.launch { app.chatLinks.move(link.id, by) } } +
                     MenuAction("remove") {
-                        overlay.show("remove ${link.name}?", listOf(MenuAction(REMOVED) { app.chatLinks.remove(link.id) }))
+                        overlay.ask(Question("remove ${link.name}?", "remove it", LinkLost) { app.chatLinks.remove(link.id) })
                     }
                 key(link.id) {
                     SettingLink(

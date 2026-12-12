@@ -8,7 +8,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -106,6 +105,7 @@ class Accel(strength: Int) : Easing {
 
     companion object {
         val Firm = Accel(80)
+        val Hard = Accel(100)
     }
 }
 
@@ -198,12 +198,4 @@ fun Modifier.gemPress(
             onLongClick = onLongClick,
             onClick = onClick,
         )
-}
-
-/** Runs 0..1 once when an overlay (context menu, letter picker) appears. */
-@Composable
-fun rememberArrival(millis: Int = GemMotion.Overlay): () -> Float {
-    val anim = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { anim.animateTo(1f, tween(millis, easing = LinearEasing)) }
-    return { anim.value }
 }

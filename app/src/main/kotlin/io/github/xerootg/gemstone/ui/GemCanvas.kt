@@ -11,6 +11,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
@@ -40,8 +41,7 @@ fun GemCanvas(
     fillWidth: Boolean = false,
     content: @Composable GemCanvasScope.() -> Unit,
 ) {
-    val configuration = LocalConfiguration.current
-    val uprightUnit = minOf(configuration.screenWidthDp, configuration.screenHeightDp).dp / 272f
+    val uprightUnit = uprightUnit()
     BoxWithConstraints(modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = alignment) {
         val unit = minOf(maxWidth / width, maxHeight / height, uprightUnit)
         val spare = if (fillHeight) (maxHeight / unit - height).coerceAtLeast(0f) else 0f
@@ -64,3 +64,7 @@ interface GemCanvasScope : BoxScope {
 }
 
 private class CanvasScope(box: BoxScope, override val spareHeight: Float, override val spareWidth: Float) : GemCanvasScope, BoxScope by box
+
+/** A unit as it is on the phone held upright: its narrow side over 272, however it is turned. */
+@Composable
+fun uprightUnit(): Dp = LocalConfiguration.current.let { minOf(it.screenWidthDp, it.screenHeightDp).dp / 272f }

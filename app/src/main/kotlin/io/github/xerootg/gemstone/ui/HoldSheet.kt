@@ -5,28 +5,12 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,37 +18,35 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import io.github.xerootg.gemstone.motion.Settle
 import io.github.xerootg.gemstone.motion.GemMotion
-import io.github.xerootg.gemstone.motion.rememberArrival
 import kotlinx.coroutines.launch
 
+/** How thick the line along a hold button's foot is, in units. */
+private const val HoldLine = 1f
+
 /**
- * A confirmation for something that must not happen by accident: a light panel rises from the
- * bottom over a clear area that cancels when tapped, a thin accent line along its top and a soft
- * shadow above that. On it: [title] (which names the thing, as "unlock front door?"), a [note],
- * a box for a code when [askCode], and at its foot a control labelled [holdLabel] that fills
- * from the left while it is pressed, then cancel. Only a hold that lasts [HOLD_MILLIS] of real
- * time, with the finger down throughout, calls [onConfirmed], once, with the code typed; letting
- * go earlier, or sliding off, drains it back and nothing happens. The clear area, cancel and
- * back all call [onCancel]. The panel scrolls when the keyboard leaves it too little room. The
+ * A confirmation for something that must not happen by accident, as a sheet (see [GemSheet]): on
+ * it [title] (which names the thing, as "unlock front door?"), a [note], a box for a code when
+ * [askCode], and at its foot a button labelled [holdLabel] whose label glows more and more while
+ * it is pressed, then cancel. Only a hold that lasts [HOLD_MILLIS] of real time, with the finger
+ * down throughout, calls [onConfirmed], once, with the code typed; letting go earlier, or sliding
+ * off, lets the glow go and nothing happens. The clear area, cancel and back call [onCancel]. The
  * code lives only in this sheet's memory and goes with it.
  */
 @Composable
 fun GemHoldSheet(
+    phase: OverlayPhase,
+    progress: OverlayClock,
     title: String,
     holdLabel: String,
     note: String,
@@ -72,127 +54,61 @@ fun GemHoldSheet(
     onConfirmed: (code: String?) -> Unit,
     onCancel: () -> Unit,
 ) {
-    BackHandler(onBack = onCancel)
-    val outer = LocalPalette.current
-    val arrival = rememberArrival(GemMotion.frames(30))
-    val rise = gemUnits(320f)
-    val shadow = gemUnits(24f)
+    val open = phase != OverlayPhase.Closing
+    BackHandler(enabled = open, onBack = onCancel)
     var code by remember { mutableStateOf("") }
     val ready = !askCode || code.isNotEmpty()
-    Box(Modifier.fillMaxSize()) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .semantics { contentDescription = "cancel" }
-                .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onCancel),
-        )
-        Column(
-            Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
-                .graphicsLayer {
-                    val e = Settle.Standard.transform(arrival())
-                    translationY = rise.toPx() * (1f - e)
-                    alpha = e
-                }
-                .drawBehind {
-                    // The soft shadow above the edge, darkest next to the panel.
-                    val tall = shadow.toPx()
-                    drawRect(
-                        Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.47f)), startY = -tall, endY = 0f),
-                        topLeft = Offset(0f, -tall),
-                        size = size.copy(height = tall),
-                    )
-                }
-                .lightPanel(outer)
-                // Swallows taps on the panel, so they do not reach the clear area and cancel.
-                .clickable(remember { MutableInteractionSource() }, indication = null) {}
-                .navigationBarsPadding()
-                .imePadding()
-                .verticalScroll(rememberScrollState()),
-        ) {
-            // On the panel the palette turns over: dark type on light, or light on dark.
-            CompositionLocalProvider(LocalPalette provides gemPalette(!outer.isDark, outer.accentOnText, outer.accent)) {
-                val palette = LocalPalette.current
-                // The panel stands 321 units tall, its two controls at its foot, and grows when it must.
-                Column(Modifier.fillMaxWidth().heightIn(min = gemUnits(321f)), verticalArrangement = Arrangement.SpaceBetween) {
-                    Column(Modifier.padding(top = gemUnits(6f))) {
-                        GemText(title, GemType.Item, Modifier.padding(horizontal = gemUnits(8f)), maxLines = 2)
-                        GemText(
-                            if (ready) note else "type the code first",
-                            GemType.Detail,
-                            Modifier.padding(horizontal = gemUnits(8f), vertical = gemUnits(4f)),
-                            color = palette.dim,
-                            maxLines = 3,
-                        )
-                        if (askCode) {
-                            // The box keeps its own 4 units clear above and below.
-                            GemTextBox(code, { code = it }, "code", kind = EntryKind.Secret)
-                            Spacer(Modifier.height(gemUnits(4f)))
-                        }
-                    }
-                    Column {
-                        HoldControl(holdLabel, ready) { onConfirmed(code.takeIf { askCode }) }
-                        SheetButton("cancel", onCancel)
-                    }
-                }
+    GemSheet(
+        title,
+        phase,
+        progress,
+        onCancel,
+        top = {
+            SheetPrompt(title)
+            Explain(if (ready) note else "type the code first", top = 4f)
+            if (askCode) {
+                // The box keeps its own 4 units clear above and below.
+                GemTextBox(code, { code = it }, "code", kind = EntryKind.Secret, enabled = open)
+                Spacer(Modifier.height(gemUnits(4f)))
             }
-        }
-    }
+        },
+        foot = {
+            HoldButton(holdLabel, ready, open) { onConfirmed(code.takeIf { askCode }) }
+            SheetButton("cancel", open, onCancel)
+        },
+    )
 }
 
 /**
- * A full-width button on the sheet, 64 units tall, its label 8 in near its foot. At the touch
- * the whole button dips to 0.2 and recovers over seven frames.
+ * The sheet button a hold confirms with. While it is pressed a glow copy of its label builds,
+ * with a hairline along its foot, following the real time since the touch ([holdFill]); [onFilled]
+ * is called once, only when [holdComplete] says the hold has lasted with the finger still down:
+ * animation speed settings change nothing here. While the code is missing ([ready] false) its
+ * label stands greyed and it takes no touch; once the sheet is closing ([open] false) it no
+ * longer answers either. A screen reader names it as a button to press and hold; there is
+ * deliberately no single action that completes it.
  */
 @Composable
-private fun SheetButton(label: String, onClick: () -> Unit) {
-    val source = remember { MutableInteractionSource() }
-    val pressed by source.collectIsPressedAsState()
-    val dip = remember { Animatable(0f) }
-    LaunchedEffect(pressed) {
-        if (pressed) dip.snapTo(1f) else dip.animateTo(0f, tween(GemMotion.frames(7), easing = LinearEasing))
-    }
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(gemUnits(64f))
-            .graphicsLayer { alpha = 1f - 0.8f * dip.value }
-            .clickable(source, indication = null, role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.BottomStart,
-    ) {
-        GemText(label, GemType.Second, Modifier.padding(start = gemUnits(8f), bottom = gemUnits(12f)))
-    }
-}
-
-/**
- * The control a hold confirms with: 64 units tall, its label on a faint track that fills with
- * the accent from the left while it is pressed. The fill follows the real time since the touch
- * ([holdFill]), and [onFilled] is called once, only when [holdComplete] says the hold has lasted
- * with the finger still down: animation speed settings change nothing here. Not [enabled], it
- * stands at 0.4 and takes no touch. A screen reader names it as a button to press and hold;
- * there is deliberately no single action that completes it.
- */
-@Composable
-private fun HoldControl(label: String, enabled: Boolean, onFilled: () -> Unit) {
+private fun HoldButton(label: String, ready: Boolean, open: Boolean, onFilled: () -> Unit) {
+    val enabled = ready && open
     val palette = LocalPalette.current
     val fill = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val filled by rememberUpdatedState(onFilled)
     var fired by remember { mutableStateOf(false) }
-    Box(
+    val line = gemUnits(HoldLine)
+    SheetButtonFace(
+        label,
+        usable = ready,
         Modifier
-            .fillMaxWidth()
-            .height(gemUnits(64f))
-            .padding(horizontal = gemUnits(8f), vertical = gemUnits(6f))
             .drawBehind {
-                drawRect(palette.text.copy(alpha = 0.12f))
-                drawRect(palette.accent, size = size.copy(width = size.width * fill.value))
+                val tall = line.toPx()
+                drawRect(palette.accent, Offset(0f, size.height - tall), Size(size.width * fill.value, tall))
             }
             .semantics {
                 role = Role.Button
                 contentDescription = label
-                stateDescription = if (enabled) "press and hold for a second" else "type the code first"
+                stateDescription = if (ready) "press and hold for a second" else "type the code first"
             }
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
@@ -213,7 +129,7 @@ private fun HoldControl(label: String, enabled: Boolean, onFilled: () -> Unit) {
                     try {
                         waitForUpOrCancellation()
                     } finally {
-                        // Also when the gesture itself is cancelled (the control turned off
+                        // Also when the gesture itself is cancelled (the button turned off
                         // mid-hold): the clock stops, so it can never fire after.
                         if (!fired) {
                             holding.cancel()
@@ -222,8 +138,6 @@ private fun HoldControl(label: String, enabled: Boolean, onFilled: () -> Unit) {
                     }
                 }
             },
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        GemText(label, GemType.Second, Modifier.padding(horizontal = gemUnits(8f)), color = palette.text.copy(alpha = if (enabled) 1f else 0.4f))
-    }
+        glow = { fill.value },
+    )
 }

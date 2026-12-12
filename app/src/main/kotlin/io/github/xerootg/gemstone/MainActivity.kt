@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.platform.LocalDensity
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
@@ -146,7 +147,7 @@ import io.github.xerootg.gemstone.ui.LocalPalette
 import io.github.xerootg.gemstone.ui.LocalGemFace
 import io.github.xerootg.gemstone.ui.OverlayState
 import io.github.xerootg.gemstone.ui.GemAccents
-import io.github.xerootg.gemstone.ui.GemMenuOverlay
+import io.github.xerootg.gemstone.ui.GemOverlays
 import io.github.xerootg.gemstone.ui.resolveAccent
 import io.github.xerootg.gemstone.ui.systemAccent
 import io.github.xerootg.gemstone.ui.gemPalette
@@ -594,10 +595,10 @@ private fun GemRoot(
     }
 
     // A menu left open is closed first, so it never covers the form the share opens.
-    LaunchedEffect(shared) { shared?.let { overlay.dismiss(); navigator.push(it.form) } }
+    LaunchedEffect(shared) { shared?.let { overlay.close(); navigator.push(it.form) } }
 
+    // An open overlay hears back first: see [GemOverlays].
     BackHandler {
-        if (overlay.dismiss()) return@BackHandler
         if (!navigator.pop()) scope.launch { home.close() }
     }
 
@@ -620,7 +621,9 @@ private fun GemRoot(
         // together as one card, the video player's included until a swing it starts on settles.
         Box(Modifier.fillMaxSize().background(palette.background)) {
             Box(Modifier.fillMaxSize().gemCard()) {
-                GemNavHost(navigator) { screen ->
+                // While a menu, picker or question is open a screen reader cannot reach the screen
+                // under it, so a question cannot be passed by double-tapping a row behind it.
+                GemNavHost(navigator, if (overlay.isOpen) Modifier.clearAndSetSemantics {} else Modifier) { screen ->
                     when (screen) {
                         Screen.Home -> HomeScreen(
                             app = app,
@@ -715,7 +718,7 @@ private fun GemRoot(
                         is Screen.MarketAppPage -> MarketAppPage(app, screen.provider, screen.app, open)
                     }
                 }
-                GemMenuOverlay(overlay)
+                GemOverlays(overlay)
             }
         }
     }

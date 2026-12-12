@@ -11,9 +11,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -62,9 +59,10 @@ fun <T> lettered(items: List<T>, name: (T) -> String, complete: Boolean = true, 
 
 /**
  * An alphabetical list with letter markers between the groups and the index down the right
- * edge. A list read a page at a time passes [onNearEnd], which is called whenever the last
- * rows come into view, to read the next page, and [onSeek], which is asked to read on to a
- * letter the index was touched at but the list has not reached; see [LetterIndex]. [marker] is
+ * edge. A tap on a marker opens the letter picker, and a letter picked there or touched on the
+ * index takes the list to its group. A list read a page at a time passes [onNearEnd], which is
+ * called whenever the last rows come into view, to read the next page, and [onSeek], which is
+ * asked to read on to a letter the list has not reached; see [rememberLetterJump]. [marker] is
  * the markers' shape, as tall as the list's rows; [topGap] is blank units above the first row.
  * After the last row the list runs on [RunOut] units, so it can scroll up clear of the edge.
  */
@@ -80,6 +78,7 @@ fun <T> LetteredList(
 ) {
     val state = rememberLazyListState()
     if (onNearEnd != null) NearEnd(state::lastVisibleIndex, list.rows.size, onNearEnd)
+    val jump = rememberLetterJump(list, onSeek, state::requestScrollToItem)
     Box(modifier.fillMaxSize()) {
         LazyColumn(
             state = state,
@@ -91,53 +90,20 @@ fun <T> LetteredList(
         ) {
             items(list.rows, key = { it.key }) { entry ->
                 when (entry) {
-                    is LetterRow.Header -> LetterMarker(entry.letter, marker)
+                    is LetterRow.Header -> JumpMarker(entry.letter, marker, jump)
                     is LetterRow.Item -> row(entry.item)
                 }
             }
         }
-        LetterIndex(list, onSeek, Modifier.align(Alignment.CenterEnd).padding(bottom = listFoot()), state::requestScrollToItem)
+        LetterIndex(jump, Modifier.align(Alignment.CenterEnd).padding(bottom = listFoot()))
     }
 }
 
-/**
- * The index for [list], scrolling with [scrollTo] to the row of the letter touched. While a
- * paged list is incomplete every letter is offered, since any may still be on its way; one
- * not read yet is handed to [onSeek] until it is settled (see [seekUntilSettled]), and the list
- * scrolls there once it arrives (see [landing]). A later touch, or the index leaving, stops
- * waiting for the earlier one.
- */
+/** The index down a list's edge for [jump]; nothing while the list offers no letters. */
 @Composable
-fun <T> LetterIndex(list: Lettered<T>, onSeek: (suspend (String) -> Seek)?, modifier: Modifier, scrollTo: (Int) -> Unit) {
-    val seeking = onSeek != null && !list.complete
-    val currentSeek by rememberUpdatedState(onSeek)
-    var wanted by remember { mutableStateOf<String?>(null) }
-    // What the seek for [wanted] settled on; null while it is still reading.
-    var found by remember { mutableStateOf<Seek?>(null) }
-    LaunchedEffect(wanted) {
-        val letter = wanted ?: return@LaunchedEffect
-        val seek = currentSeek ?: return@LaunchedEffect
-        val result = seekUntilSettled(letter, seek)
-        // A touch made since may not have stopped this one yet; its answer is not for it.
-        if (wanted == letter) found = result
-    }
-    LaunchedEffect(list, wanted, found) {
-        val letter = wanted ?: return@LaunchedEffect
-        val land = landing(letter, list, found) ?: return@LaunchedEffect
-        land.letter?.let { scrollTo(list.rowOf(it)) }
-        wanted = null
-    }
-    val present = if (seeking) AllLetters else list.letters
-    if (present.isEmpty()) return
-    AlphabetScrubber(present, modifier) { letter ->
-        if (letter in list.letters || onSeek == null) {
-            wanted = null
-            list.rowOf(letter).takeIf { it >= 0 }?.let(scrollTo)
-        } else {
-            found = null
-            wanted = letter
-        }
-    }
+fun LetterIndex(jump: LetterJump, modifier: Modifier) {
+    if (jump.present.isEmpty()) return
+    AlphabetScrubber(jump.present, modifier, onLetter = jump.go)
 }
 
 /** What a seek for a letter the list has not reached yet came to. */
@@ -162,8 +128,6 @@ internal suspend fun seekUntilSettled(letter: String, seek: suspend (String) -> 
         if (result != Seek.NotYet) return result
     }
 }
-
-private val AllLetters = IndexLetters.map { it.toString() }.toSet()
 
 /** Where a touch lands: on [letter], or nowhere when the list has nothing at all. */
 @JvmInline
