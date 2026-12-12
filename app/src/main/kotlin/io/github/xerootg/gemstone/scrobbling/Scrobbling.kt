@@ -80,6 +80,7 @@ class Scrobbling(val settings: ScrobbleSettings, val queue: ListenQueue, private
         private val CALLS = setOf("validate-token", "submit-listens")
 
         private fun troubleLine(trouble: SourceTrouble, guessed: Boolean): String = when (trouble) {
+            SourceTrouble.Offline -> "offline: try again once the phone has a network"
             SourceTrouble.Unreachable -> if (guessed) ServerAddress.NO_HTTPS else "cannot reach the server: check the address and that the phone is online"
             SourceTrouble.Untrusted -> "the server's certificate is not trusted by this phone"
             else -> "the server answered with an error, or does not speak the listenbrainz api"

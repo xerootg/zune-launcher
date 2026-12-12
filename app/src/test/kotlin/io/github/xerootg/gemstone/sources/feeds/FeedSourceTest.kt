@@ -5,11 +5,17 @@ import io.github.xerootg.gemstone.media.MediaId
 import io.github.xerootg.gemstone.media.PlayReport
 import io.github.xerootg.gemstone.media.Shelf
 import io.github.xerootg.gemstone.media.SourceTrouble
+import io.github.xerootg.gemstone.net.FakeNetwork
+import io.github.xerootg.gemstone.net.Reach
+import io.github.xerootg.gemstone.net.gatedClient
 import io.github.xerootg.gemstone.sources.ServerAddress
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -22,7 +28,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
-import java.util.concurrent.TimeUnit
 
 class FeedSourceTest {
     private lateinit var server: MockWebServer
@@ -72,6 +77,22 @@ class FeedSourceTest {
         assertEquals("https://example.com/ep2.jpg", source.cover(newer.artwork!!, 100)?.uri)
         assertEquals("https://example.com/show.jpg", source.cover(podcast.artwork!!, 100)?.uri)
         assertEquals("Night Shift", newer.show)
+    }
+
+    @Test
+    fun withNoNetworkTheShowsListFromWhatWasKeptAndSayOfflineWithoutAsking() = runBlocking {
+        subscribed()
+        val network = FakeNetwork(Reach.None)
+        val offline = FeedSource(FeedStore(state, lists) { now }, FeedFetcher(gatedClient(network), FeedCanned.parser()), {}) { now }
+        val asked = server.requestCount
+        offline.freshen(Shelf.Podcasts, force = true)
+        val access = withTimeout(5_000) { offline.access.first { it.trouble != null } }
+        assertEquals(SourceTrouble.Offline, access.trouble)
+        assertEquals("offline: the feeds are read again once the phone has a network", FeedSource.everyFeedLine(access.trouble!!))
+        // Still listed, episodes and all, from what was kept; nothing went out.
+        val show = offline.podcastPage(0, 10).single()
+        assertEquals(listOf("Newer one", "Older one"), offline.episodes(show.id).map { it.title })
+        assertEquals(asked, server.requestCount)
     }
 
     @Test

@@ -5,6 +5,9 @@
 package io.github.xerootg.gemstone.keep
 
 import io.github.xerootg.gemstone.automation.ActionHttp
+import io.github.xerootg.gemstone.media.SourceTrouble
+import io.github.xerootg.gemstone.net.classify
+import io.github.xerootg.gemstone.net.neverLeft
 import io.github.xerootg.gemstone.sources.fetch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -46,11 +49,18 @@ class KeepApi(
         override fun toString() = "Changes(${nodes.size})"
     }
 
-    /** Why a call brought nothing back. */
-    class Failure(val kind: Kind) : Exception(kind.name) {
+    /**
+     * Why a call brought nothing back. For [Kind.Unreachable], [trouble] says whether the phone's
+     * network or the service was at fault, and [notSent] whether the request certainly never left
+     * the phone, so a change in it can wait and go later.
+     */
+    class Failure(val kind: Kind, val trouble: SourceTrouble = SourceTrouble.Failed, val notSent: Boolean = false) : Exception(kind.name) {
         enum class Kind {
-            /** No answer, or the connection broke: a change sent may or may not have arrived. */
+            /** No answer, or the connection broke: a change sent may or may not have arrived, unless [notSent]. */
             Unreachable,
+
+            /** The service's certificate is not one the phone trusts: nothing was sent, and sending again will not help. */
+            Untrusted,
 
             /** The access token was turned down. */
             Unauthorized,
@@ -78,7 +88,10 @@ class KeepApi(
         val (code, text) = try {
             (if (nodes.isEmpty()) clients.read else clients.send).fetch(request) { it.code to it.body?.string().orEmpty() }
         } catch (e: IOException) {
-            throw Failure(Failure.Kind.Unreachable)
+            val trouble = classify(e)
+            // A certificate turned down is its own trouble, never the network's: nothing waits for it.
+            if (trouble == SourceTrouble.Untrusted) throw Failure(Failure.Kind.Untrusted, trouble, notSent = true)
+            throw Failure(Failure.Kind.Unreachable, trouble, neverLeft(e))
         }
         val answer = try {
             json.parseToJsonElement(text) as? JsonObject

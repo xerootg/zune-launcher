@@ -16,7 +16,7 @@ class ScrobbleSignInTest {
     private val choices = MapValues()
     private val signIns = MapValues()
     private val settings = ScrobbleSettings(choices, signIns, FakeBox())
-    private val scrobbling = Scrobbling(settings, ListenQueue(MemoryBlobs()), testHttp, testClient)
+    private val scrobbling = Scrobbling(settings, listenQueue(MemoryBlobs()), testHttp, testClient)
 
     @After
     fun stop() = server.shutdown()

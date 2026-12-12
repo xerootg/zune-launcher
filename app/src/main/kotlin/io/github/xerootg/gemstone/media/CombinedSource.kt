@@ -1,5 +1,6 @@
 package io.github.xerootg.gemstone.media
 
+import io.github.xerootg.gemstone.net.Identity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -19,14 +20,17 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** One source as the combined library knows it, with the name the owner sees for it. */
-class LabelledSource(val source: MediaSource, val label: String)
+/**
+ * One source as the combined library knows it, with the name the owner sees for it and, for a
+ * saved account's source, who that account was when the source was made ([identity]).
+ */
+class LabelledSource(val source: MediaSource, val label: String, val identity: Identity? = null)
 
 /**
  * A source that cannot give its content now: the name the owner knows it by, why, and what it
  * lists. [source] is its [MediaSource.name], so a page about one item can find its source's trouble.
  */
-data class SourceProblem(val label: String, val trouble: SourceTrouble, val shelves: Set<Shelf>, val source: String)
+data class SourceProblem(val label: String, val trouble: SourceTrouble, val shelves: Set<Shelf>, val source: String, val keptAt: Long? = null)
 
 /**
  * Every source at once, as one [MediaSource]: the phone's own music and every signed-in
@@ -159,7 +163,7 @@ class CombinedSource(private val entries: StateFlow<List<LabelledSource>>, priva
                 _musicReadable.value = states.any { (entry, access) -> Shelf.Music in entry.source.shelves && access.audio && access.trouble == null }
                 _musicTrouble.value = states.any { (entry, access) -> Shelf.Music in entry.source.shelves && access.trouble != null }
                 _troubles.value = states.mapNotNull { (entry, access) ->
-                    access.trouble?.let { SourceProblem(entry.label, it, entry.source.shelves, entry.source.name) }
+                    access.trouble?.let { SourceProblem(entry.label, it, entry.source.shelves, entry.source.name, access.keptAt) }
                 }
             }
         }
@@ -210,6 +214,13 @@ class CombinedSource(private val entries: StateFlow<List<LabelledSource>>, priva
     private fun namesOf(list: List<LabelledSource>): Set<String> = list.mapTo(HashSet()) { it.source.name }
 
     private fun sourceOf(name: String): MediaSource? = entries.value.firstOrNull { it.source.name == name }?.source
+
+    /**
+     * Who the account the source named [name] was made for is, as the library lists it now: the
+     * same list [rate] sends through, so what is sent as an identity goes through the source made
+     * for it. Null for a source that is no account's, or not listed.
+     */
+    fun identityOf(name: String): Identity? = entries.value.firstOrNull { it.source.name == name }?.identity
 
     private suspend fun <T> fromAll(ask: suspend MediaSource.() -> List<T>): List<T> = coroutineScope {
         entries.value.map { async { it.source.ask() } }.awaitAll().flatten()
@@ -285,6 +296,18 @@ class CombinedSource(private val entries: StateFlow<List<LabelledSource>>, priva
     /** A track whose source has since been signed out of goes nowhere, and says so. */
     override suspend fun rate(id: MediaId, rating: Rating): SourceTrouble? {
         val keeper = sourceOf(id.source)?.let { keeperOf(id, it) } ?: return SourceTrouble.SignedOut
+        return keeper.rate(id, rating).also { _ratings.update { ratingsNow() } }
+    }
+
+    /**
+     * Rates [id] through the source listed for it, read once with who it was made for, so a
+     * rating is never sent through a source built for anyone but [sentAs]; one listed with no
+     * identity (the phone's, a catalogue) rates as [rate] does.
+     */
+    override suspend fun rate(id: MediaId, rating: Rating, sentAs: Identity): SourceTrouble? {
+        val entry = entries.value.firstOrNull { it.source.name == id.source } ?: return SourceTrouble.SignedOut
+        if (entry.identity != null && entry.identity != sentAs) return SourceTrouble.SignedOut
+        val keeper = keeperOf(id, entry.source) ?: return SourceTrouble.SignedOut
         return keeper.rate(id, rating).also { _ratings.update { ratingsNow() } }
     }
 

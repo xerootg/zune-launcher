@@ -4,6 +4,7 @@ import io.github.xerootg.gemstone.automation.ActionHttp
 import io.github.xerootg.gemstone.backup.InstallBox
 import io.github.xerootg.gemstone.backup.MapBlobs
 import io.github.xerootg.gemstone.backup.MapFile
+import io.github.xerootg.gemstone.net.Outboxes
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -26,11 +27,15 @@ class VikunjaRig(val server: MockWebServer) {
     val values = MapFile()
     val box = InstallBox()
     val cache = MapBlobs()
+
+    /** Where changes wait to be sent, as the app keeps them. */
+    val waiting = MapBlobs()
+    val outboxes = Outboxes(waiting, "vikunja", Held.serializer())
     val http: OkHttpClient = OkHttpClient.Builder().callTimeout(5, TimeUnit.SECONDS).build()
     private val calls = ActionHttp(http)
     val api = VikunjaApi(calls.read, calls.send)
     val account = VikunjaAccount(values, box)
-    val vikunja = Vikunja(account, api, cache) { now }
+    val vikunja = Vikunja(account, api, cache, outboxes) { now }
 
     val address: String get() = server.url("/").toString()
 

@@ -442,6 +442,7 @@ class FeedSource internal constructor(
 
         /** The one line for a feed that cannot be read. */
         fun lineFor(trouble: SourceTrouble): String = when (trouble) {
+            SourceTrouble.Offline -> "offline: not read, the phone has no network"
             SourceTrouble.Unreachable -> "cannot reach that address: check it and that the phone is online"
             SourceTrouble.Untrusted -> "the feed's certificate is not trusted by this phone"
             else -> "the feed's address answered with an error, or the feed is too large"
@@ -449,6 +450,7 @@ class FeedSource internal constructor(
 
         /** The one line for when every feed failed the same way, which says more about the phone than the feeds. */
         fun everyFeedLine(trouble: SourceTrouble): String = when (trouble) {
+            SourceTrouble.Offline -> "offline: the feeds are read again once the phone has a network"
             SourceTrouble.Unreachable -> "cannot reach any feed: check that the phone is online"
             SourceTrouble.Untrusted -> "no feed's certificate is trusted by this phone"
             else -> "every feed answered with an error"

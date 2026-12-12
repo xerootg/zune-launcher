@@ -10,7 +10,8 @@ import okhttp3.OkHttpClient
 
 /** How a sign-in ended: with what to keep for the account, or with one line saying why not. */
 internal sealed interface AbsSignInResult {
-    class Done(val address: HttpUrl, val auth: AbsAuth, val label: String) : AbsSignInResult
+    /** Signed in; [user] is who the server says the sign-in belongs to, when it says. */
+    class Done(val address: HttpUrl, val auth: AbsAuth, val label: String, val user: String? = null) : AbsSignInResult
     class Refused(val line: String) : AbsSignInResult
 }
 
@@ -36,15 +37,16 @@ internal object AbsSignIn {
         clock: () -> Long = System::currentTimeMillis,
     ): AbsSignInResult {
         val base = addressOf(address) ?: return AbsSignInResult.Refused(ServerAddress.BAD_ADDRESS)
-        val open = AbsClient(http, base, null, {}, clock)
+        val open = AbsClient(http, base, null, {}, clock = clock)
         return try {
             val status = open.get("status", emptyList(), StatusInfo.serializer())
             if (!isAbs(status)) return AbsSignInResult.Refused(NOT_ABS)
             if (status.isInit == false) return AbsSignInResult.Refused(NOT_SET_UP)
+            var who: String? = null
             val auth = if (useKey) {
                 val keyed = AbsAuth(secret, null, deviceId)
                 // Any call that needs a sign-in proves the key; this one also says who it is.
-                AbsClient(http, base, keyed, {}, clock).post("api/authorize", null, LoginReply.serializer())
+                who = AbsClient(http, base, keyed, {}, clock = clock).post("api/authorize", null, LoginReply.serializer()).user?.username?.takeIf { it.isNotBlank() }
                 keyed
             } else {
                 val body = buildJsonObject {
@@ -53,9 +55,10 @@ internal object AbsSignIn {
                 }
                 // Asked for, the server hands back a refresh token as well, rather than set it as a cookie.
                 val reply = open.post("login", body, LoginReply.serializer(), mapOf("x-return-tokens" to "true"))
+                who = reply.user?.username?.takeIf { it.isNotBlank() }
                 tokensOf(reply, deviceId) ?: return AbsSignInResult.Refused(NOT_ABS)
             }
-            AbsSignInResult.Done(base, auth, base.host)
+            AbsSignInResult.Done(base, auth, base.host, who)
         } catch (e: AbsException) {
             // An address typed without a scheme was tried as https; a home server often has none.
             val guessed = ServerAddress.guessedHttps(address)

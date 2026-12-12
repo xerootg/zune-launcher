@@ -74,7 +74,12 @@ private class TestBox : SecretBox {
  */
 class YtSignInTest {
     private lateinit var server: MockWebServer
-    private val http = OkHttpClient.Builder().callTimeout(5, TimeUnit.SECONDS).build()
+    // A failure every call meets before it goes, when set: the network as the test makes it.
+    @Volatile
+    private var failing: java.io.IOException? = null
+    private val http = OkHttpClient.Builder().callTimeout(5, TimeUnit.SECONDS)
+        .addInterceptor { chain -> failing?.let { throw it } ?: chain.proceed(chain.request()) }
+        .build()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val values = Values()
     private val box = TestBox()
@@ -265,6 +270,16 @@ class YtSignInTest {
         val requests = taken()
         assertEquals(listOf("/youtubei/v1/like/like", "/youtubei/v1/like/dislike", "/youtubei/v1/like/removelike"), requests.map { it.requestUrl!!.encodedPath })
         assertTrue(requests.all { it.carriesSession() && it.body.clone().readUtf8().contains("\"target\":{\"videoId\":\"song-1\"}") })
+    }
+
+    @Test
+    fun aCertificateThePhoneDoesNotTrustIsNamedSoNotAsTheServiceOutOfReach() = runBlocking {
+        val account = signedIn()
+        failing = javax.net.ssl.SSLPeerUnverifiedException("not the service's certificate")
+        // Not out of reach: a rating met with it is refused rather than left waiting to go again.
+        assertEquals(SourceTrouble.Untrusted, account.rate("song-1", Rating.Liked))
+        assertEquals(io.github.xerootg.gemstone.media.MarketResult.Refused(io.github.xerootg.gemstone.media.MarketTrouble.Untrusted), market(account).newReleases(io.github.xerootg.gemstone.media.PageAsk()))
+        failing = null
     }
 
     @Test

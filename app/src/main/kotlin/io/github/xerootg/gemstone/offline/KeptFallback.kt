@@ -45,7 +45,7 @@ internal class KeptFallback(private val inner: MediaSource, private val book: St
     override fun close() = scope.cancel()
 
     // Only when the source cannot be reached: one that turned the sign-in down shows why, as before.
-    private fun cut() = !online.value || inner.access.value.trouble == SourceTrouble.Unreachable
+    private fun cut() = !online.value || inner.access.value.trouble.let { it == SourceTrouble.Unreachable || it == SourceTrouble.Offline }
 
     private fun mine(): List<KeptItem> = book.value.items.values.filter { it.mediaId?.source == inner.name }
 

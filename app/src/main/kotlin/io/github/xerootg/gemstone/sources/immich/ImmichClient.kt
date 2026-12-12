@@ -1,10 +1,13 @@
 package io.github.xerootg.gemstone.sources.immich
 
 import io.github.xerootg.gemstone.media.SourceTrouble
+import io.github.xerootg.gemstone.net.SavedAnswers
 import io.github.xerootg.gemstone.sources.ServerException
+import io.github.xerootg.gemstone.sources.failFast
 import io.github.xerootg.gemstone.sources.fetch
 import io.github.xerootg.gemstone.sources.sameServerOnly
-import io.github.xerootg.gemstone.sources.troubleOf
+import io.github.xerootg.gemstone.sources.through
+import io.github.xerootg.gemstone.net.classify
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
@@ -33,7 +36,7 @@ internal class ImmichException(trouble: SourceTrouble, aboutServer: Boolean = tr
  * `GET /api/assets/<id>/thumbnail?size=thumbnail|preview|fullsize`, `GET /api/assets/<id>/original`
  * and `GET /api/assets/<id>/video/playback`.
  */
-internal class ImmichClient(http: OkHttpClient, val base: HttpUrl, private val key: String?) {
+internal class ImmichClient(http: OkHttpClient, val base: HttpUrl, private val key: String?, val kept: SavedAnswers? = null) {
     private val http = http.sameServerOnly()
     private val files = http.newBuilder().callTimeout(0, TimeUnit.SECONDS).readTimeout(FILE_READ_SECONDS, TimeUnit.SECONDS).build().sameServerOnly()
 
@@ -44,17 +47,28 @@ internal class ImmichClient(http: OkHttpClient, val base: HttpUrl, private val k
     /** The header the loaders send with an address from [url]; empty while signed out. */
     fun headers(): Map<String, String> = key?.let { mapOf(KEY_HEADER to it) }.orEmpty()
 
-    suspend fun <T> get(path: String, params: List<Pair<String, String>>, reader: KSerializer<T>, withKey: Boolean = true): T =
-        call(http, url(path, params), withKey, wantsJson = true) { reply ->
-            val text = reply.body?.string() ?: throw ImmichException(SourceTrouble.Failed)
-            json.decodeFromString(reader, text)
-        }
+    /** A read; its answer is kept, when [kept] is given, to stand in while the server cannot be reached. */
+    suspend fun <T> get(path: String, params: List<Pair<String, String>>, reader: KSerializer<T>, withKey: Boolean = true): T = try {
+        // Kept by the call and its parameters; the key goes in a header, never here.
+        kept.through("$path?" + params.joinToString("&") { "${it.first}=${it.second}" }, {
+            call(http, url(path, params), withKey, wantsJson = true) { reply -> reply.body?.string() ?: throw ImmichException(SourceTrouble.Failed) }
+        }) { text -> json.decodeFromString(reader, text) }
+    } catch (e: ServerException) {
+        throw e
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        throw ImmichException(classify(e))
+    }
 
     /**
      * Opens [url] and hands the successful answer to [read], on the IO dispatcher; for the files
      * themselves, which are read as a stream rather than as text, for as long as the bytes keep coming.
      */
-    suspend fun <T> open(url: HttpUrl, read: (Response) -> T): T = call(files, url, withKey = true, wantsJson = false, read)
+    suspend fun <T> open(url: HttpUrl, read: (Response) -> T): T {
+        failFast()
+        return call(files, url, withKey = true, wantsJson = false, read)
+    }
 
     // Only a call that wants JSON says so: a file is asked for as whatever kind it is.
     private suspend fun <T> call(client: OkHttpClient, url: HttpUrl, withKey: Boolean, wantsJson: Boolean, read: (Response) -> T): T {
@@ -79,7 +93,7 @@ internal class ImmichClient(http: OkHttpClient, val base: HttpUrl, private val k
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            throw ImmichException(troubleOf(e))
+            throw ImmichException(classify(e))
         }
     }
 

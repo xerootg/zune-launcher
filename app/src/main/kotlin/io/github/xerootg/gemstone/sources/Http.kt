@@ -1,5 +1,8 @@
 package io.github.xerootg.gemstone.sources
 
+import io.github.xerootg.gemstone.net.Gate
+import io.github.xerootg.gemstone.net.LanNames
+import io.github.xerootg.gemstone.net.LanSocketFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -24,13 +27,37 @@ import kotlin.coroutines.resumeWithException
  * never hangs it. The whole call is held to twenty seconds, which also bounds how long the
  * merged library waits for a slow server before showing the phone's own music. Certificates
  * are checked as the phone checks them; see the network security config for which it trusts.
+ *
+ * Given the app's one [gate], every call passes it (see [Gate]: no network fails at once, a
+ * server that just failed rests, and only so many calls are on their way at once), and a server
+ * at home stays reachable through the local network while the default route is elsewhere (see
+ * [LanSocketFactory]); [homeHosts] names the hosts of the owner's own servers, whose names the
+ * local network is asked about first then. Every client made from this one with newBuilder
+ * passes the same gate.
  */
-fun sourceHttpClient(): OkHttpClient = OkHttpClient.Builder()
-    .connectTimeout(5, TimeUnit.SECONDS)
-    .readTimeout(15, TimeUnit.SECONDS)
-    .writeTimeout(15, TimeUnit.SECONDS)
-    .callTimeout(20, TimeUnit.SECONDS)
+fun sourceHttpClient(gate: Gate? = null, homeHosts: () -> Set<String> = { emptySet() }): OkHttpClient = OkHttpClient.Builder()
+    .connectTimeout(CONNECT_SECONDS, TimeUnit.SECONDS)
+    .readTimeout(READ_SECONDS, TimeUnit.SECONDS)
+    .writeTimeout(READ_SECONDS, TimeUnit.SECONDS)
+    .callTimeout(CALL_SECONDS, TimeUnit.SECONDS)
+    .apply {
+        if (gate != null) {
+            val names = LanNames(gate.network, homeHosts)
+            addInterceptor(gate.interceptor)
+            dns(names)
+            socketFactory(LanSocketFactory(gate.network, names))
+        }
+    }
     .build()
+
+/** The longest a connection may take to open. */
+const val CONNECT_SECONDS = 5L
+
+/** The longest a read or a write may wait on the other side. */
+const val READ_SECONDS = 15L
+
+/** The longest a whole call may take, answer read included. */
+const val CALL_SECONDS = 20L
 
 /**
  * Whether a request that carries a sign-in may follow a redirect [from] one address [to]
@@ -135,12 +162,17 @@ fun OkHttpClient.followsNoRedirects(): OkHttpClient = newBuilder()
     .apply { interceptors().removeAll { it is SignedRedirects } }
     .build()
 
-// A client has one rule for redirects: the last one set replaces any it had.
+// A client has one rule for redirects: the last one set replaces any it had. It goes first, so
+// every hop it follows passes the interceptors after it, the gate among them, as the first
+// request did. None of those may add a sign-in: one added after this rule would go along to
+// another host.
 private fun OkHttpClient.withRedirects(rule: SignedRedirects): OkHttpClient = newBuilder()
     .followRedirects(false)
     .followSslRedirects(false)
-    .apply { interceptors().removeAll { it is SignedRedirects } }
-    .addInterceptor(rule)
+    .apply {
+        interceptors().removeAll { it is SignedRedirects }
+        interceptors().add(0, rule)
+    }
     .build()
 
 /**

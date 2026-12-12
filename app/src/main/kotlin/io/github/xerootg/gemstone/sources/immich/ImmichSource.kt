@@ -58,7 +58,7 @@ class ImmichSource internal constructor(
     private val client: ImmichClient?,
     clock: () -> Long = System::currentTimeMillis,
 ) : ServerSource {
-    private val calls = ServerCalls(client != null, SourceAccess(audio = false, video = false), clock)
+    private val calls = ServerCalls(client != null, SourceAccess(audio = false, video = false), clock, keeps = client?.kept != null)
 
     override val shelves: Set<Shelf> = emptySet()
     override val access = calls.access
@@ -74,6 +74,8 @@ class ImmichSource internal constructor(
     override fun refresh() = calls.refresh()
 
     override fun retry() = calls.retry()
+
+    override fun close() = calls.close()
 
     /** The owner's albums, by name. Like every call here it fails only as a [ServerException]. */
     suspend fun albums(): List<PictureFolder> = calls.call("albums") {

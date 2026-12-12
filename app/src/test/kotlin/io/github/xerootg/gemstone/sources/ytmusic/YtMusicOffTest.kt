@@ -135,10 +135,25 @@ class YtMusicOffTest {
     }
 
     // The app's own wiring: the switch's catalogues handed to the sources, as the app does.
-    private fun sources(on: MutableStateFlow<Boolean>): Sources {
+    private fun sources(on: MutableStateFlow<Boolean>, store: AccountStore = AccountStore(MapValues(), PlainBox), answersDir: java.io.File? = null): Sources {
         val feeds = FeedSource(FeedStore(MemoryBlobs(), MemoryBlobs()) { 0 }, FeedFetcher(http, FeedCanned.parser()), {})
+        return Sources(NoMedia, feeds, store, http, JellyfinClientInfo("1", "test"), CatalogueSwitch(on, scope, ::catalogue).catalogues, answersDir = answersDir)
+    }
+
+    @Test
+    fun aSavedServerIsBuiltAtTheStartWithItsAnswersKeptInAFolderOfItsOwn() = runBlocking {
         val store = AccountStore(MapValues(), PlainBox)
-        return Sources(NoMedia, feeds, store, http, JellyfinClientInfo("1", "test"), CatalogueSwitch(on, scope, ::catalogue).catalogues)
+        val account = io.github.xerootg.gemstone.sources.Account("subsonic-1", "subsonic", server.url("/").toString(), "owner", "music")
+        store.save(account, "")
+        val dir = java.nio.file.Files.createTempDirectory("answers").toFile()
+        // A folder left by an earlier version, under the account's id alone.
+        dir.resolve("subsonic-1").mkdirs()
+        val sources = sources(MutableStateFlow(false), store, dir)
+        withTimeout(2_000) { while (!sources.ready.value) delay(10) }
+        assertTrue("subsonic-1" in sources.library.names.value)
+        withTimeout(2_000) { while (dir.resolve("subsonic-1").exists()) delay(10) }
+        dir.deleteRecursively()
+        Unit
     }
 
     @Test

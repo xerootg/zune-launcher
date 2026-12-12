@@ -1,5 +1,8 @@
 package io.github.xerootg.gemstone.todo.vikunja
 
+import io.github.xerootg.gemstone.media.SourceTrouble
+import io.github.xerootg.gemstone.net.classify
+import io.github.xerootg.gemstone.net.neverLeft
 import io.github.xerootg.gemstone.sources.fetch
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
@@ -20,7 +23,7 @@ import java.io.IOException
  * A failed call to the server, by kind. The message names only the kind and the status, never an
  * address, a token or anything a task says, so it is safe to log.
  */
-class VikunjaException(val kind: Kind, val status: Int = 0) : Exception("vikunja: $kind $status") {
+class VikunjaException(val kind: Kind, val status: Int = 0, val notSent: Boolean = false, val noNetwork: Boolean = false) : Exception("vikunja: $kind $status") {
     enum class Kind {
         /** The server turned the sign-in down (or its renewal): the owner has to sign in again. */
         SignedOut,
@@ -30,6 +33,18 @@ class VikunjaException(val kind: Kind, val status: Int = 0) : Exception("vikunja
 
         /** It has no such call: an older or newer version. */
         Missing,
+
+        /** Its certificate is not one this phone trusts: nothing was sent, and sending again will not help. */
+        Untrusted,
+
+        /** Its lists were too long to tell whether a task is there: nothing can be concluded from them. */
+        Unsure,
+
+        /**
+         * It said the change was taken, but its answer could not be read: the change may well
+         * have been made, so it is checked for before it is sent again, never taken as refused.
+         */
+        Unconfirmed,
 
         /** Any other error, or an answer that is not Vikunja's. */
         Failed,
@@ -47,7 +62,12 @@ data class Issued(val jwt: String, val refresh: String?)
  * sent again and a task is never added twice. Every call names its server, as the owner may
  * change it; [server] is the address without the API's path.
  */
-class VikunjaApi(private val http: OkHttpClient, private val once: OkHttpClient) {
+class VikunjaApi(
+    private val http: OkHttpClient,
+    private val once: OkHttpClient,
+    /** The phone's clock, which [tasksMadeSince]'s time is on. */
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
     /** The server's public facts, which say how to sign in. */
     suspend fun info(server: HttpUrl): VikunjaInfo = call(get(api(server, "info")), VikunjaInfo.serializer())
 
@@ -113,21 +133,62 @@ class VikunjaApi(private val http: OkHttpClient, private val once: OkHttpClient)
         return tasks.filter { !it.done }.distinctBy { it.id }
     }
 
+    /**
+     * Every task made at [since] or after, done or not, in every project: read newest first, page
+     * after page, until a page reaches back before [since] or the last page is read. One ticked
+     * done elsewhere since was still made, so done ones are kept. When the pages run out first
+     * (the bound on how many are read) it fails as [VikunjaException.Kind.Unsure]: part of the
+     * tasks never stands in for all of them.
+     *
+     * [since] is on the phone's clock, the tasks' times on the server's: the two are told apart
+     * by the time the server gives with its first answer, so a server whose clock is behind the
+     * phone's never has a task it made passed over as too old. A server that gives no time is
+     * taken to keep the phone's.
+     */
+    internal suspend fun tasksMadeSince(server: HttpUrl, jwt: String, since: Long): List<VikunjaTask> {
+        val query = mapOf("sort_by" to "created", "order_by" to "desc")
+        var cutoff: Long? = null
+        val seen = { response: Response ->
+            if (cutoff == null) cutoff = since + (response.headers.getDate("Date")?.time?.let { it - clock() } ?: 0L)
+        }
+        // A page whose oldest task was made before the cutoff holds the last of those wanted.
+        val enough = { page: List<VikunjaTask> -> page.lastOrNull()?.createdMillis?.let { it < (cutoff ?: since) } == true }
+        val tasks = try {
+            pages(server, jwt, listOf("tasks"), query, VikunjaTask.serializer(), enough, VikunjaException.Kind.Unsure, seen)
+        } catch (e: VikunjaException) {
+            if (e.kind != VikunjaException.Kind.Missing) throw e
+            cutoff = null
+            pages(server, jwt, listOf("tasks", "all"), query, VikunjaTask.serializer(), enough, VikunjaException.Kind.Unsure, seen)
+        }
+        // A task that does not say when it was made may be one of them.
+        val from = cutoff ?: since
+        return tasks.filter { (it.createdMillis ?: Long.MAX_VALUE) >= from }.distinctBy { it.id }
+    }
+
     /** One task whole, as the server keeps it. */
     suspend fun task(server: HttpUrl, jwt: String, id: Long): JsonObject = call(get(api(server, "tasks", id.toString()), jwt), JsonObject.serializer())
 
     /** Writes [task] whole over task [id]: the server sets every field it is sent, so it is sent every field it gave. */
     suspend fun update(server: HttpUrl, jwt: String, id: Long, task: JsonObject): JsonObject =
-        call(post(api(server, "tasks", id.toString()), task, jwt), JsonObject.serializer(), once)
+        call(post(api(server, "tasks", id.toString()), task, jwt), JsonObject.serializer(), once, VikunjaException.Kind.Unconfirmed)
 
     /** Adds a task to [project]: [body] holds its title, and its due date when it has one. */
     internal suspend fun create(server: HttpUrl, jwt: String, project: Long, body: JsonObject): VikunjaTask =
-        call(put(api(server, "projects", project.toString(), "tasks"), body, jwt), VikunjaTask.serializer(), once)
+        call(put(api(server, "projects", project.toString(), "tasks"), body, jwt), VikunjaTask.serializer(), once, VikunjaException.Kind.Unconfirmed)
 
-    // Pages of [perPage] until one comes back short or the server says it was the last; capped,
-    // so a server that never says stops being asked. Reaching the cap first fails the read, so a
-    // part of the tasks never stands in for all of them.
-    private suspend fun <T> pages(server: HttpUrl, jwt: String, path: List<String>, query: Map<String, String>, item: KSerializer<T>): List<T> {
+    // Pages of [PER_PAGE] until one comes back short, the server says it was the last, or a page
+    // is [enough]; capped, so a server that never says stops being asked. Reaching the cap first
+    // fails the read as [capped], so a part of the tasks never stands in for all of them.
+    private suspend fun <T> pages(
+        server: HttpUrl,
+        jwt: String,
+        path: List<String>,
+        query: Map<String, String>,
+        item: KSerializer<T>,
+        enough: (List<T>) -> Boolean = { false },
+        capped: VikunjaException.Kind = VikunjaException.Kind.Failed,
+        seen: (Response) -> Unit = {},
+    ): List<T> {
         val all = ArrayList<T>()
         for (page in 1..MOST_PAGES) {
             val url = api(server, *path.toTypedArray()).newBuilder().apply {
@@ -137,6 +198,7 @@ class VikunjaApi(private val http: OkHttpClient, private val once: OkHttpClient)
             }.build()
             val (items, last) = send(get(url, jwt)) { response ->
                 check(response)
+                seen(response)
                 val text = response.body?.string().orEmpty()
                 val items = parse(text, ListSerializer(item))
                 // The server's count of pages is the one to follow; a short page ends it only when it gives none.
@@ -144,9 +206,9 @@ class VikunjaApi(private val http: OkHttpClient, private val once: OkHttpClient)
                 items to (items.isEmpty() || if (total != null) page >= total else items.size < PER_PAGE)
             }
             all += items
-            if (last) return all
+            if (last || enough(items)) return all
         }
-        throw VikunjaException(VikunjaException.Kind.Failed)
+        throw VikunjaException(capped)
     }
 
     // Sign-ins and renewals, each sent once.
@@ -157,16 +219,33 @@ class VikunjaApi(private val http: OkHttpClient, private val once: OkHttpClient)
         Issued(token, refreshCookie(response))
     }
 
-    private suspend fun <T> call(request: Request, serializer: KSerializer<T>, client: OkHttpClient = http): T = send(request, client) { response ->
+    // An answer that says it worked but cannot be read fails as [unreadable]: for a change,
+    // [VikunjaException.Kind.Unconfirmed], as what was sent may have been made.
+    private suspend fun <T> call(
+        request: Request,
+        serializer: KSerializer<T>,
+        client: OkHttpClient = http,
+        unreadable: VikunjaException.Kind = VikunjaException.Kind.Failed,
+    ): T = send(request, client) { response ->
+        // For a change, a gateway that gave up waiting (or lost the server mid-answer) says
+        // nothing of whether the server made it: checked for before it goes again.
+        if (unreadable == VikunjaException.Kind.Unconfirmed && response.code in GATEWAY_GAVE_UP) {
+            throw VikunjaException(VikunjaException.Kind.Unconfirmed, response.code)
+        }
         check(response)
-        parse(response.body?.string().orEmpty(), serializer)
+        parse(response.body?.string().orEmpty(), serializer, unreadable)
     }
 
-    // A call, with no answer at all turned into the kind that says so.
+    // A call, with no answer at all turned into the kind that says so, and whether it is certain
+    // the request never left: held back with no network, or no connection made at all. A
+    // certificate the phone will not take is its own kind, never the network's: the request was
+    // not sent, and sending it again will not help until the owner deals with it.
     private suspend fun <T> send(request: Request, client: OkHttpClient = http, read: (Response) -> T): T = try {
         client.fetch(request, read)
     } catch (e: IOException) {
-        throw VikunjaException(VikunjaException.Kind.Offline)
+        val trouble = classify(e)
+        if (trouble == SourceTrouble.Untrusted) throw VikunjaException(VikunjaException.Kind.Untrusted, notSent = true)
+        throw VikunjaException(VikunjaException.Kind.Offline, notSent = neverLeft(e), noNetwork = trouble == SourceTrouble.Offline)
     }
 
     private fun check(response: Response) {
@@ -179,12 +258,12 @@ class VikunjaApi(private val http: OkHttpClient, private val once: OkHttpClient)
         throw VikunjaException(kind, response.code)
     }
 
-    private fun <T> parse(text: String, serializer: KSerializer<T>): T = try {
+    private fun <T> parse(text: String, serializer: KSerializer<T>, unreadable: VikunjaException.Kind = VikunjaException.Kind.Failed): T = try {
         VikunjaJson.decodeFromString(serializer, text)
     } catch (e: SerializationException) {
-        throw VikunjaException(VikunjaException.Kind.Failed)
+        throw VikunjaException(unreadable)
     } catch (e: IllegalArgumentException) {
-        throw VikunjaException(VikunjaException.Kind.Failed)
+        throw VikunjaException(unreadable)
     }
 
     private fun api(server: HttpUrl, vararg path: String): HttpUrl =
@@ -205,6 +284,9 @@ class VikunjaApi(private val http: OkHttpClient, private val once: OkHttpClient)
     private fun Request.Builder.bearer(jwt: String?) = apply { if (jwt != null) header("Authorization", "Bearer $jwt") }
 
     companion object {
+        // A gateway's answers that come whether or not the server behind it acted: bad gateway, gateway timeout.
+        private val GATEWAY_GAVE_UP = setOf(502, 504)
+
         /** The cookie newer servers carry the refresh token in. */
         const val REFRESH_COOKIE = "vikunja_refresh_token"
         private const val PER_PAGE = 50

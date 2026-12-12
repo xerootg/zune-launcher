@@ -40,6 +40,24 @@ class SubsonicRatingsTest {
 
     private fun SubsonicSource.shown(key: String) = ratings.value[song(key)]
 
+    @get:org.junit.Rule
+    val folder = org.junit.rules.TemporaryFolder()
+
+    @Test
+    fun aRatingOfflineIsNeverTakenAsSavedOnTheStrengthOfListsSavedEarlier() = runBlocking {
+        val network = io.github.xerootg.gemstone.net.FakeNetwork()
+        val kept = io.github.xerootg.gemstone.net.SavedAnswers(io.github.xerootg.gemstone.data.HashedFiles(folder.newFolder("answers"), io.github.xerootg.gemstone.net.SavedAnswers.LIMIT_BYTES))
+        val source = SubsonicSource("subsonic-1", SubsonicClient(io.github.xerootg.gemstone.net.gatedClient(network), server.url("/"), auth, kept), warnings::add)
+        assertNull(source.rate(song("s-1"), Rating.Liked))
+        // The lists are read for showing, and kept.
+        source.loadRatings(again = true)
+        kotlinx.coroutines.withTimeout(5_000) { while (source.shown("s-1") != Rating.Liked) kotlinx.coroutines.delay(10) }
+        // Offline, a song the kept lists do not hold (liked elsewhere since, say) is set neutral:
+        // that is not taken as already done, and the rating waits.
+        network.reach.value = io.github.xerootg.gemstone.net.Reach.None
+        assertEquals(SourceTrouble.Offline, source.rate(song("s-2"), Rating.Neutral))
+    }
+
     @Test
     fun firstLikeMakesThePlaylistWithTheSongAndStarsIt() = runBlocking {
         val source = source()

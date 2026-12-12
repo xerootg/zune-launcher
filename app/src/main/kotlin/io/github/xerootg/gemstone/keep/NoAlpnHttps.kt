@@ -1,6 +1,7 @@
 package io.github.xerootg.gemstone.keep
 
 import android.net.ssl.SSLSockets
+import io.github.xerootg.gemstone.net.Gate
 import android.os.Build
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
@@ -17,6 +18,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SNIHostName
@@ -41,6 +43,8 @@ class NoAlpnHttps(
     private val readMillis: Int = 15_000,
     private val callMillis: Long = 20_000,
     private val most: Int = MOST,
+    /** The app's one gate, which every call passes as any request does; none in tests that need none. */
+    private val gate: Gate? = null,
 ) {
     /** The answer's status code and body. */
     class Answer(val code: Int, val body: String)
@@ -67,10 +71,14 @@ class NoAlpnHttps(
             headers.forEach { (name, value) -> append(name).append(": ").append(value).append("\r\n") }
             append("\r\n")
         }
+        val request = head.toByteArray(Charsets.ISO_8859_1) + body
+        // Google's sign-in is on the internet: refused at once over a local network only. The
+        // gate holds the whole call to its limit, the wait for a turn included.
+        if (gate != null) return gate.around(url.host, needsInternet = true, withinMs = callMillis) { exchange(url.host, url.port, request) }
         return try {
-            withTimeout(callMillis) { exchange(url.host, url.port, head.toByteArray(Charsets.ISO_8859_1) + body) }
+            withTimeout(callMillis) { exchange(url.host, url.port, request) }
         } catch (e: TimeoutCancellationException) {
-            throw IOException("timed out")
+            throw SocketTimeoutException("timed out")
         }
     }
 

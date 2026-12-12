@@ -85,7 +85,7 @@ class SubsonicSource internal constructor(
     private val infoReads = ConcurrentHashMap<String, Mutex>()
 
     // Asked afresh, the server shows whether it is still in trouble, for ratings as well.
-    private val calls = ServerCalls(signedIn, SourceAccess(audio = true, video = false), clock) {
+    private val calls = ServerCalls(signedIn, SourceAccess(audio = true, video = false), clock, keeps = client.kept != null) {
         ratingFailure = null
         synchronized(songPlaces) { songPlaces.clear() }
     }
@@ -242,9 +242,10 @@ class SubsonicSource internal constructor(
         ratingLoad = scope.launch { ratingBook.load() }
     }
 
-    /** Stops a read of the ratings still going; the source is no longer listed. */
+    /** Stops a read of the ratings, and the server's answers to lists shown from what was kept, still going; the source is no longer listed. */
     override fun close() {
         scope.cancel()
+        calls.close()
     }
 
     private fun ratingTrouble(): ServerException? =

@@ -1,6 +1,8 @@
 package io.github.xerootg.gemstone.sources
 
 import io.github.xerootg.gemstone.media.SourceTrouble
+import io.github.xerootg.gemstone.net.NoNetwork
+import io.github.xerootg.gemstone.net.classify
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -79,11 +81,14 @@ class AccountsTest {
 
     @Test
     fun failuresBecomeTroubles() {
-        assertEquals(SourceTrouble.Untrusted, troubleOf(SSLPeerUnverifiedException("name")))
-        assertEquals(SourceTrouble.Untrusted, troubleOf(SSLHandshakeException("x").apply { initCause(CertificateException("self-signed")) }))
-        assertEquals(SourceTrouble.Unreachable, troubleOf(SSLHandshakeException("not tls")))
-        assertEquals(SourceTrouble.Unreachable, troubleOf(IOException("timeout")))
-        assertEquals(SourceTrouble.Failed, troubleOf(IllegalStateException()))
+        assertEquals(SourceTrouble.Untrusted, classify(SSLPeerUnverifiedException("name")))
+        assertEquals(SourceTrouble.Untrusted, classify(SSLHandshakeException("x").apply { initCause(CertificateException("self-signed")) }))
+        assertEquals(SourceTrouble.Unreachable, classify(SSLHandshakeException("not tls")))
+        assertEquals(SourceTrouble.Unreachable, classify(IOException("timeout")))
+        assertEquals(SourceTrouble.Failed, classify(IllegalStateException()))
+        // Held back for want of a network: offline, no fault of the server, for every feature alike.
+        assertEquals(SourceTrouble.Offline, classify(NoNetwork()))
+        assertEquals(SourceTrouble.Unreachable, classify(IOException("refused")))
     }
 
     @Test

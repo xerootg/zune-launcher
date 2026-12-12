@@ -1,8 +1,6 @@
 package io.github.xerootg.gemstone.offline
 
 import android.content.Context
-import android.net.ConnectivityManager
-import android.net.Network
 import android.os.Handler
 import android.os.Looper
 import android.os.StatFs
@@ -23,6 +21,7 @@ import androidx.media3.exoplayer.offline.DownloadManager
 import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.DownloadService
 import androidx.media3.exoplayer.scheduler.Requirements
+import io.github.xerootg.gemstone.data.StoredFiles
 import io.github.xerootg.gemstone.media.CombinedSource
 import io.github.xerootg.gemstone.media.KeptStreams
 import io.github.xerootg.gemstone.media.LateStreamResolver
@@ -31,8 +30,9 @@ import io.github.xerootg.gemstone.media.Playable
 import io.github.xerootg.gemstone.media.Stream
 import io.github.xerootg.gemstone.media.StreamShape
 import io.github.xerootg.gemstone.media.streamHttp
-import io.github.xerootg.gemstone.sources.feeds.FileBlobs
+import io.github.xerootg.gemstone.net.Reach
 import io.github.xerootg.gemstone.sources.PreferenceValues
+import io.github.xerootg.gemstone.sources.feeds.FileBlobs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -40,14 +40,16 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.File
 import java.io.FileNotFoundException
 import java.util.concurrent.Executors
-import io.github.xerootg.gemstone.data.StoredFiles
 
 /** How much room offline listening takes, in bytes: what plays is cached, what is kept stays, and what the phone has left. */
 data class OfflineUsage(val cachedBytes: Long, val keptBytes: Long, val freeBytes: Long)
@@ -69,6 +71,7 @@ class Offline(
     private val library: () -> CombinedSource,
     accountIds: Flow<Set<String>>,
     http: OkHttpClient,
+    reach: StateFlow<Reach>,
 ) : KeptStreams {
     private val context = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
@@ -101,10 +104,8 @@ class Offline(
     /** How keeping each kept item goes, by its id. */
     val states: StateFlow<Map<String, KeepState>> = _states
 
-    private val _online = MutableStateFlow(true)
-
     /** Whether the phone has any network now; lists then fall back on what is kept only when it has none, or their source cannot be reached. */
-    val online: StateFlow<Boolean> = _online
+    val online: StateFlow<Boolean> = reach.map { it != Reach.None }.stateIn(scope, SharingStarted.Eagerly, reach.value != Reach.None)
 
     private var watching: Job? = null
 
@@ -137,7 +138,6 @@ class Offline(
             }
         }
         downloads.addListener(Listening())
-        watchNetwork()
     }
 
     /**
@@ -476,29 +476,6 @@ class Offline(
                 refreshStates()
             }
         }
-    }
-
-    private fun watchNetwork() {
-        val connectivity = context.getSystemService(ConnectivityManager::class.java) ?: return
-        _online.value = connectivity.activeNetwork != null
-        connectivity.registerDefaultNetworkCallback(
-            object : ConnectivityManager.NetworkCallback() {
-                // The default network, as last told; asking for it while one is lost may still
-                // give the one going. A new default comes with its own onAvailable.
-                private var current: Network? = null
-
-                override fun onAvailable(network: Network) {
-                    current = network
-                    _online.value = true
-                }
-
-                override fun onLost(network: Network) {
-                    if (current != network) return
-                    current = null
-                    _online.value = false
-                }
-            },
-        )
     }
 
     // Told on the main thread of every change to a download.

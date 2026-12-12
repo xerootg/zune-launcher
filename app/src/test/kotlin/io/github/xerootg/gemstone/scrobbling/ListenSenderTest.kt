@@ -1,6 +1,13 @@
 package io.github.xerootg.gemstone.scrobbling
 
+import io.github.xerootg.gemstone.net.FakeNetwork
+import io.github.xerootg.gemstone.net.Gate
+import io.github.xerootg.gemstone.net.Reach
+import io.github.xerootg.gemstone.sources.SecretBox
+import io.github.xerootg.gemstone.sources.feeds.Blobs
 import io.github.xerootg.gemstone.sources.feeds.MemoryBlobs
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -15,20 +22,20 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import okhttp3.mockwebserver.SocketPolicy
-import io.github.xerootg.gemstone.sources.SecretBox
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.TimeUnit
 
 class ListenSenderTest {
     private val server = MockWebServer().apply { start() }
     private val blobs = MemoryBlobs()
-    private val queue = ListenQueue(blobs)
     private val settings = signedInSettings(server)
+
+    // The queue reads the account signed in from the same settings the sender reads its token from, as in the app.
+    private fun queue(store: Blobs = blobs) = listenQueue(store) { settings.signedIn.value }
+    private val queue = queue()
 
     @After
     fun stop() = server.shutdown()
@@ -72,6 +79,26 @@ class ListenSenderTest {
     }
 
     @Test
+    fun listensKeptWithNoNetworkWaitAndAreSentOnceWhenItIsBack() = runBlocking {
+        val network = FakeNetwork(Reach.None)
+        val gated = ListenSender(settings, queue) { ListenBrainzClient(testHttp.newBuilder().addInterceptor(Gate(network).interceptor).build(), it, testClient) }
+        gated.keep(listen(1))
+        gated.keep(listen(2))
+        // Nothing went out, and nothing was lost.
+        assertEquals(0, server.requestCount)
+        assertEquals(2, queue.count.value)
+
+        network.reach.value = Reach.Internet
+        server.enqueue(ok())
+        gated.flushOnConnection(changed = true)
+        assertEquals((1..2).map { 1_700_000_000L + it }, server.takeRequest().listenedAt())
+        assertEquals(0, queue.count.value)
+        // The network reported again: nothing is left to send twice.
+        gated.flushOnConnection(changed = true)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
     fun noAnswerAfterSendingDropsRatherThanRisksATwin() = runBlocking {
         (1..3).forEach { queue.add(listen(it)) }
         // The listens arrive whole but no answer ever comes back.
@@ -91,7 +118,7 @@ class ListenSenderTest {
         sender(settings, queue).flush()
         assertEquals(1, server.requestCount)
         assertEquals(70, queue.count.value)
-        assertEquals((51..120).map(::listen), ListenQueue(blobs).oldest(100))
+        assertEquals((51..120).map(::listen), queue(blobs).oldest(100))
     }
 
     @Test
@@ -136,7 +163,7 @@ class ListenSenderTest {
         server.shutdown()
         sender(settings, queue).flush()
         assertEquals(3, queue.count.value)
-        assertEquals((1..3).map(::listen), ListenQueue(blobs).oldest(10))
+        assertEquals((1..3).map(::listen), queue(blobs).oldest(10))
     }
 
     @Test
@@ -275,7 +302,7 @@ class ListenSenderTest {
         server.takeRequest()
         flushing.cancelAndJoin()
         assertEquals(0, queue.count.value)
-        assertEquals(0, ListenQueue(blobs).oldest(10).size)
+        assertEquals(0, queue(blobs).oldest(10).size)
         sending.flush()
         assertEquals(1, server.requestCount)
     }
@@ -311,8 +338,8 @@ class ListenSenderTest {
     fun aBatchOutWhenTheProcessDiedIsNeverPostedAfterARestart() = runBlocking {
         (1..5).forEach { queue.add(listen(it)) }
         // A flush wrote the first two down as out and sent them; the process was killed before the answer.
-        assertEquals(2, queue.out(2).size)
-        val restarted = ListenQueue(blobs)
+        assertEquals(2, queue.out(2, settings.signedIn.value!!).size)
+        val restarted = queue(blobs)
         server.enqueue(ok())
         sender(settings, restarted).flush()
         assertEquals(1, server.requestCount)
@@ -369,22 +396,29 @@ class ListenSenderTest {
         sender(settings, queue).flush()
         assertEquals(1, server.requestCount)
         assertEquals(60, queue.count.value)
-        assertEquals((1..50).map(::listen), queue.out(50))
+        assertEquals((1..50).map(::listen), queue.out(50, settings.signedIn.value!!))
     }
 
     @Test
-    fun aSecondSenderDuringASendSendsNothingAndLosesNothing() = runBlocking {
+    fun aSecondSenderDuringASendWaitsItsTurnAndLosesNothing() = runBlocking {
         (1..60).forEach { queue.add(listen(it)) }
+        val inside = java.util.concurrent.atomic.AtomicInteger()
+        var most = 0
+        var second: kotlinx.coroutines.Job? = null
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
+                most = maxOf(most, inside.incrementAndGet())
                 // Something else sends from the same queue while the first batch is out: it must
-                // neither carry that batch again nor drop it.
-                if (server.requestCount == 1) runBlocking { sender(settings, queue).flush() }
+                // neither carry that batch again at the same time nor drop it.
+                if (server.requestCount == 1) second = launch(Dispatchers.IO) { sender(settings, queue).flush() }
+                Thread.sleep(100)
+                inside.decrementAndGet()
                 return MockResponse().setResponseCode(429)
             }
         }
         sender(settings, queue).flush()
-        assertEquals(1, server.requestCount)
+        second?.join()
+        assertEquals(1, most)
         assertEquals(60, queue.count.value)
     }
 
@@ -422,5 +456,17 @@ class ListenSenderTest {
         } finally {
             newer.shutdown()
         }
+    }
+
+    @Test
+    fun listensOfAnotherAccountNeverGoWithTheTokenTheSenderHolds() = runBlocking {
+        // The queue already reads another account signed in while the settings still hold the token before.
+        val other = ScrobbleAccount("https://other.example/", "someone")
+        val theirs = listenQueue(blobs) { other }
+        (1..3).forEach { theirs.add(listen(it)) }
+        server.enqueue(ok())
+        sender(settings, theirs).flush()
+        assertEquals(0, server.requestCount)
+        assertEquals((1..3).map(::listen), theirs.oldest(10))
     }
 }

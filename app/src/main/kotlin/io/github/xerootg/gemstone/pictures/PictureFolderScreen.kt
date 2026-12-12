@@ -35,6 +35,7 @@ import io.github.xerootg.gemstone.ui.GemText
 import io.github.xerootg.gemstone.ui.GemType
 import io.github.xerootg.gemstone.ui.hangFrom
 import io.github.xerootg.gemstone.ui.gemUnits
+import io.github.xerootg.gemstone.ui.keptLineNow
 import io.github.xerootg.gemstone.ui.Status
 import io.github.xerootg.gemstone.ui.waiting
 import kotlinx.coroutines.delay
@@ -112,10 +113,14 @@ private fun FolderGrid(app: GemApp, source: ImmichSource?, folder: PictureFolder
         delay(ShareLineMs)
         shareLine = null
     }
+    // Shown from what was kept, the line says so and how old it is; a tap asks again.
+    val access = source?.access?.collectAsState()?.value
+    val kept = access?.let { keptLineNow(it) }
     val line: (@Composable () -> Unit)? = when {
         shareLine == Sharing -> { { Status(waiting(Sharing)) } }
         shareLine != null -> { { Status(shareLine.orEmpty()) } }
         trouble != null -> { { Status(troubleLine(trouble), Modifier.gemPress(highlight = palette.text) { app.sources.retry(); failing?.retry() }) } }
+        kept != null && items.isNotEmpty() -> { { Status(kept, Modifier.gemPress(highlight = palette.text) { app.sources.retry(); failing?.retry() }) } }
         items.isEmpty() && done -> { { Status("nothing in here") } }
         else -> null
     }

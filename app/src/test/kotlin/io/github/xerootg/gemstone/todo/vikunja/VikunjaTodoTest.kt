@@ -58,6 +58,64 @@ class VikunjaTodoTest {
     private fun items() = todo.lists.value.flatMap { it.items }
 
     @Test
+    fun aTaskMadeByAServerWhoseClockIsBehindThePhonesIsStillFound() {
+        val phone = Instant.parse("2027-01-15T12:00:00Z").toEpochMilli()
+        val api = VikunjaApi(rig.http, rig.http) { phone }
+        // The server's clock is two hours behind; it made the task a minute ago by its own.
+        val serverNow = Instant.ofEpochMilli(phone - 2 * 60 * 60_000L)
+        val made = serverNow.minusSeconds(60)
+        server.enqueue(
+            json("""[{"id":20,"title":"Call back","done":false,"project_id":3,"created":"$made","description":"mark"}]""")
+                .setHeader("Date", java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME.format(serverNow.atZone(java.time.ZoneOffset.UTC))),
+        )
+        val found = runBlocking { api.tasksMadeSince(server.url("/"), "jwt", phone - 10 * 60_000L) }
+        assertEquals(listOf(20L), found.map { it.id })
+    }
+
+    @Test
+    fun aGatewayGivingUpOnAChangeIsUnconfirmedButOnAReadIsAFailure() {
+        for (code in listOf(502, 504)) {
+            server.enqueue(json("gateway", code))
+            val made = try {
+                runBlocking { rig.api.create(server.url("/"), "jwt", 3, kotlinx.serialization.json.buildJsonObject { put("title", kotlinx.serialization.json.JsonPrimitive("Call back")) }) }
+                null
+            } catch (e: VikunjaException) {
+                e
+            }
+            assertEquals(VikunjaException.Kind.Unconfirmed, made?.kind)
+        }
+        server.enqueue(json("gateway", 504))
+        val read = try {
+            runBlocking { rig.api.user(server.url("/"), "jwt") }
+            null
+        } catch (e: VikunjaException) {
+            e
+        }
+        assertEquals(VikunjaException.Kind.Failed, read?.kind)
+    }
+
+    @Test
+    fun aChangeTakenWithAnAnswerThatCannotBeReadIsUnconfirmedNotRefused() {
+        server.enqueue(json(""))
+        val made = try {
+            runBlocking { rig.api.create(server.url("/"), "jwt", 3, kotlinx.serialization.json.buildJsonObject { put("title", kotlinx.serialization.json.JsonPrimitive("Call back")) }) }
+            null
+        } catch (e: VikunjaException) {
+            e
+        }
+        assertEquals(VikunjaException.Kind.Unconfirmed, made?.kind)
+        // A read whose answer cannot be read is only a failure.
+        server.enqueue(json("<html>"))
+        val read = try {
+            runBlocking { rig.api.user(server.url("/"), "jwt") }
+            null
+        } catch (e: VikunjaException) {
+            e
+        }
+        assertEquals(VikunjaException.Kind.Failed, read?.kind)
+    }
+
+    @Test
     fun tasksAreReadAcrossProjectsWithDueDatePriorityDoneStateProjectAndLabels() {
         read()
         server.takeRequest()
@@ -173,7 +231,7 @@ class VikunjaTodoTest {
         assertEquals(51, ids.size)
         assertEquals(ids.toSet().size, ids.size)
         // Nor is it kept twice for the next start.
-        val again = VikunjaTodo(rig.account, rig.api, VikunjaTokens(rig.account, rig.api) { rig.now }, rig.cache, { rig.now })
+        val again = VikunjaTodo(rig.account, rig.api, VikunjaTokens(rig.account, rig.api) { rig.now }, rig.cache, rig.outboxes, { rig.now })
         server.enqueue(json("""{"message":"Internal error"}""", 500))
         runBlocking { again.refresh(manual = false) }
         assertEquals(ids, again.lists.value.flatMap { it.items }.map { it.id })
@@ -186,7 +244,7 @@ class VikunjaTodoTest {
             override fun has(name: String) = true
             override fun write(name: String, text: String?) = Unit
         }
-        val again = VikunjaTodo(rig.account, rig.api, VikunjaTokens(rig.account, rig.api) { rig.now }, unreadable, { rig.now })
+        val again = VikunjaTodo(rig.account, rig.api, VikunjaTokens(rig.account, rig.api) { rig.now }, unreadable, rig.outboxes, { rig.now })
         server.enqueue(json(user))
         server.enqueue(json(projects))
         server.enqueue(json(tasks))
@@ -218,7 +276,7 @@ class VikunjaTodoTest {
     @Test
     fun whatWasReadIsKeptForTheNextStartAndGoesWithSignOut() {
         read()
-        val again = VikunjaTodo(rig.account, rig.api, VikunjaTokens(rig.account, rig.api) { rig.now }, rig.cache, { rig.now })
+        val again = VikunjaTodo(rig.account, rig.api, VikunjaTokens(rig.account, rig.api) { rig.now }, rig.cache, rig.outboxes, { rig.now })
         // Nothing is read from storage when the app starts, only when a page first asks.
         assertTrue(again.lists.value.isEmpty())
         server.enqueue(json("""{"message":"Internal error"}""", 500))
@@ -242,7 +300,7 @@ class VikunjaTodoTest {
         server.enqueue(json("""{"id":15,"title":"Call back","done":false,"project_id":3}"""))
         assertNull(runBlocking { todo.add("Call back", dueToday = false) })
         // The next start is offline: what it shows is what was kept.
-        val again = VikunjaTodo(rig.account, rig.api, VikunjaTokens(rig.account, rig.api) { rig.now }, rig.cache, { rig.now })
+        val again = VikunjaTodo(rig.account, rig.api, VikunjaTokens(rig.account, rig.api) { rig.now }, rig.cache, rig.outboxes, { rig.now })
         server.enqueue(json("""{"message":"Internal error"}""", 500))
         runBlocking { again.refresh(manual = false) }
         val kept = again.lists.value.flatMap { it.items }
@@ -254,7 +312,7 @@ class VikunjaTodoTest {
     fun whatWasReadForAnotherUserOnTheSameServerIsNeverShown() {
         read()
         rig.signedIn(VikunjaSession(rig.freshJwt(), "r1"), userId = 8)
-        val again = VikunjaTodo(rig.account, rig.api, VikunjaTokens(rig.account, rig.api) { rig.now }, rig.cache, { rig.now })
+        val again = VikunjaTodo(rig.account, rig.api, VikunjaTokens(rig.account, rig.api) { rig.now }, rig.cache, rig.outboxes, { rig.now })
         server.enqueue(json("""{"message":"Internal error"}""", 500))
         runBlocking { again.refresh(manual = false) }
         assertTrue(again.lists.value.isEmpty())
@@ -425,7 +483,10 @@ class VikunjaTodoTest {
         assertNull(runBlocking { todo.add("Paint", dueToday = false) })
         val put = server.takeRequest()
         assertEquals("/api/v1/projects/4/tasks", put.requestUrl!!.encodedPath)
-        assertEquals(setOf("title"), Json.parseToJsonElement(put.body.readUtf8()).jsonObject.keys)
+        val sent = Json.parseToJsonElement(put.body.readUtf8()).jsonObject
+        // No due date: only the title, and the hidden mark the task is known by if its answer never comes.
+        assertEquals(setOf("title", "description"), sent.keys)
+        assertTrue(Regex("<!-- gemstone request [0-9a-f-]{36} -->").matches(sent["description"]!!.jsonPrimitive.content))
     }
 
     @Test
@@ -458,7 +519,7 @@ class VikunjaTodoTest {
     @Test
     fun keptTasksOpenAddingBeforeTheReadAnswers() {
         read()
-        val again = VikunjaTodo(rig.account, rig.api, VikunjaTokens(rig.account, rig.api) { rig.now }, rig.cache, { rig.now })
+        val again = VikunjaTodo(rig.account, rig.api, VikunjaTokens(rig.account, rig.api) { rig.now }, rig.cache, rig.outboxes, { rig.now })
         assertNull(again.addBlocked.value)
         // The read hangs; what was kept already says where new tasks go.
         server.enqueue(json(user).setHeadersDelay(400, TimeUnit.MILLISECONDS))
@@ -534,6 +595,7 @@ class VikunjaTodoTest {
         server.shutdown()
         runBlocking { todo.refresh(manual = true) }
         assertEquals(2, items().size)
-        assertEquals("cannot reach vikunja: showing what was read last", todo.line.value)
+        // A server that does not answer, with the phone online, is unreachable; the line says how old the tasks are.
+        assertEquals("vikunja unreachable · showing what was saved 2 min ago", todo.line.value)
     }
 }

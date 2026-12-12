@@ -5,6 +5,8 @@
  */
 package io.github.xerootg.gemstone.keep
 
+import io.github.xerootg.gemstone.media.SourceTrouble
+import io.github.xerootg.gemstone.net.classify
 import java.io.IOException
 
 /**
@@ -25,11 +27,14 @@ class GoogleAuth(private val http: NoAlpnHttps, private val address: String = AD
         override fun toString() = "Access"
     }
 
-    /** Why a call gave no token. */
-    class Failure(val kind: Kind) : Exception(kind.name) {
+    /** Why a call gave no token; for [Kind.Unreachable], [trouble] says whether the phone or the service was at fault. */
+    class Failure(val kind: Kind, val trouble: SourceTrouble = SourceTrouble.Failed) : Exception(kind.name) {
         enum class Kind {
             /** No answer: the phone is offline or the service cannot be reached. */
             Unreachable,
+
+            /** The service's certificate is not one the phone trusts: nothing was sent, and trying again will not help. */
+            Untrusted,
 
             /** The token was turned down: Google signed this phone out, or the sign-in was not finished. */
             Refused,
@@ -94,7 +99,8 @@ class GoogleAuth(private val http: NoAlpnHttps, private val address: String = AD
         val answer = try {
             http.post(address, fields, listOf("Accept-Encoding" to "identity", "User-Agent" to USER_AGENT))
         } catch (e: IOException) {
-            throw Failure(Failure.Kind.Unreachable)
+            val trouble = classify(e)
+            throw Failure(if (trouble == SourceTrouble.Untrusted) Failure.Kind.Untrusted else Failure.Kind.Unreachable, trouble)
         }
         return parse(answer.body)
     }

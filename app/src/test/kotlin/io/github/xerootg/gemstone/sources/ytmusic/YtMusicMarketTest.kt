@@ -9,6 +9,12 @@ import io.github.xerootg.gemstone.media.MediaId
 import io.github.xerootg.gemstone.media.NotOffered
 import io.github.xerootg.gemstone.media.PageAsk
 import io.github.xerootg.gemstone.media.coverPlaceOf
+import io.github.xerootg.gemstone.net.FakeNetwork
+import io.github.xerootg.gemstone.net.Gate
+import io.github.xerootg.gemstone.net.Reach
+import io.github.xerootg.gemstone.net.internetOnly
+import java.util.Locale
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -24,8 +30,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
-import java.util.Locale
-import java.util.concurrent.TimeUnit
 
 class YtMusicMarketTest {
     private lateinit var server: MockWebServer
@@ -62,6 +66,13 @@ class YtMusicMarketTest {
         assertEquals(setOf("clientName", "clientVersion", "hl", "gl"), body.at("context", "client")!!.jsonObject.keys)
         assertNull(request.getHeader("Cookie"))
         assertNull(request.getHeader("Authorization"))
+    }
+
+    @Test
+    fun onANetworkThatReachesOnlyHomeNothingIsAskedAndTheShelfSaysOffline() = runBlocking {
+        val gated = YtMusicMarket(YtMusicClient(http.internetOnly(Gate(FakeNetwork(Reach.Local))), server.url("/youtubei/v1/"), Locale.UK) { now }) { now }
+        assertEquals(MarketResult.Refused(MarketTrouble.Offline), gated.newReleases(PageAsk()))
+        assertEquals(0, server.requestCount)
     }
 
     @Test

@@ -178,6 +178,13 @@ interface MediaSource {
     suspend fun rate(id: MediaId, rating: Rating): SourceTrouble? = SourceTrouble.Failed
 
     /**
+     * Rates [id] as [rate] does, but only while its source is still the one made for [sentAs]: a
+     * source whose account has been signed in again as someone else answers [SourceTrouble.SignedOut]
+     * and sends nothing. A source that is no account's (the phone's own) or does not know, rates as [rate].
+     */
+    suspend fun rate(id: MediaId, rating: Rating, sentAs: io.github.xerootg.gemstone.net.Identity): SourceTrouble? = rate(id, rating)
+
+    /**
      * Reads the ratings from where they are kept: the first time always, and after that only
      * with [again], which is asked when the owner may have changed them elsewhere and is let
      * through even just after a failure. Returns at once; [ratings] takes the answer.
@@ -204,6 +211,10 @@ interface MediaSource {
  * non-secret mark such as the format and its length, never anything from the address. Bytes kept
  * on the phone from one revision are never joined to bytes of another. Null when the source
  * always serves the same file for an item.
+ *
+ * [needsInternet] says the address is on a service only on the internet, never on the owner's
+ * own servers: a load of it is held back at once while the phone reaches only a local network,
+ * rather than waiting out a timeout.
  */
 class Stream(
     val uri: String,
@@ -211,6 +222,7 @@ class Stream(
     val type: String? = null,
     val parts: List<StreamPart> = emptyList(),
     val revision: String? = null,
+    val needsInternet: Boolean = false,
 ) {
     // A stream address may carry a token; keep it out of anything that prints this object.
     override fun toString() = "Stream"
@@ -231,6 +243,8 @@ data class SourceAccess(
     val video: Boolean,
     val videoLimited: Boolean = false,
     val trouble: SourceTrouble? = null,
+    /** While in [trouble], when the oldest of the answers kept on the phone that its lists show instead was saved; null when none is shown. */
+    val keptAt: Long? = null,
 )
 
 /**
@@ -270,7 +284,10 @@ enum class SourceTrouble {
     /** The server turned the user name, password or key down. */
     WrongSignIn,
 
-    /** No answer: the address is wrong, the server is down, or the phone is offline. */
+    /** The phone's network does not reach the server now (none at all, or none to the internet for a service there), so it was not asked. */
+    Offline,
+
+    /** No answer: the address is wrong, or the server is down or out of reach of the network the phone is on. */
     Unreachable,
 
     /** The server answered over https with a certificate this phone does not trust. */

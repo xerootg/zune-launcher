@@ -47,7 +47,8 @@ class ListenSender(
     private val queue: ListenQueue,
     private val clientFor: (HttpUrl) -> ListenBrainzClient,
 ) {
-    // One sending at a time, so the queue goes out in order and nothing is sent by two at once.
+    // One sending at a time, so the queue goes out in order and nothing is sent by two at once;
+    // each round runs in the turn of the account's outbox ([ListenQueue.turn]) besides.
     private val sending = Mutex()
 
     // Single listens turned down as malformed in a row, and the account and token they were sent
@@ -82,7 +83,7 @@ class ListenSender(
         // Checked again here, together with the queue's own lock: a listen heard just as the
         // token was forgotten or scrobbling was switched off must not come back into the queue.
         queue.add(listen) { settings.on.value && settings.signedIn.value != null }
-        sending.withLock { sendAll() }
+        sending.withLock { queue.turn { sendAll(it) } }
     }
 
     /**
@@ -105,7 +106,7 @@ class ListenSender(
     }
 
     /** Sends whatever waits, until the queue is empty or sending stops working for now. */
-    suspend fun flush() = whileFlushing { sending.withLock { sendAll() } }
+    suspend fun flush() = whileFlushing { sending.withLock { queue.turn { sendAll(it) } } }
 
     /**
      * Sends whatever waits as the phone has a connection; [changed] is whether it is a new one
@@ -113,7 +114,7 @@ class ListenSender(
      * only a new one flushes again, or the next listen kept.
      */
     suspend fun flushOnConnection(changed: Boolean) = whileFlushing {
-        sending.withLock { if (changed || !unanswered) sendAll() }
+        sending.withLock { if (changed || !unanswered) queue.turn { sendAll(it) } }
     }
 
     private suspend fun whileFlushing(block: suspend () -> Unit) {
@@ -125,12 +126,16 @@ class ListenSender(
         }
     }
 
-    private suspend fun sendAll() {
+    // Sends, as [account] only, what waits for it: the account whose outbox the turn holds. The
+    // token is read again each batch, and a batch goes only while it is still that account's.
+    private suspend fun sendAll(account: ScrobbleAccount?) {
         unanswered = false
+        if (account == null) return
         var most = ListenBrainzClient.MOST
         while (true) {
             currentCoroutineContext().ensureActive()
             val (client, sentWith) = ready() ?: return
+            if (sentWith.first != account) return
             val token = sentWith.second
             if (rejectedFor != sentWith) {
                 rejected = 0
@@ -138,7 +143,7 @@ class ListenSender(
             }
             // Written down as out before it goes, so a process killed before the answer drops
             // it at the next start rather than sending it again.
-            val batch = queue.out(most)
+            val batch = queue.out(most, account)
             if (batch.isEmpty()) return
             // Held to the call's own time limit, so a service going away waits for it at most that long.
             val sent = withContext(NonCancellable) {

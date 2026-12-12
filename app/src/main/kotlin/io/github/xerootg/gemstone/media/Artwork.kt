@@ -22,6 +22,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -31,6 +32,14 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import io.github.xerootg.gemstone.net.Classified
+import io.github.xerootg.gemstone.net.SavedAnswers
+import io.github.xerootg.gemstone.net.cacheFirst
+import io.github.xerootg.gemstone.net.classify
+import io.github.xerootg.gemstone.net.needsInternet
+import io.github.xerootg.gemstone.net.outOfReach
+import io.github.xerootg.gemstone.net.statusTrouble
 import io.github.xerootg.gemstone.sources.fetch
 import io.github.xerootg.gemstone.sources.signInStaysHome
 import okhttp3.Dispatcher
@@ -49,6 +58,15 @@ import java.io.IOException
  * Everything remembered is dropped whenever [changes] emits, since a rescan or a sign-in can
  * add, replace or remove covers; only the covers named when [replaced] emits are dropped, for a
  * source that knows exactly which pictures changed.
+ *
+ * Server covers go through the one cache-first read ([cacheFirst]) with their answers saved in
+ * [saved]: a cover saved there is shown at once, so lists keep their covers without a network and
+ * never wait on a server that is out of reach; the server is asked for it afterwards, once per
+ * cover until everything is dropped, and a cover that changed there replaces the one shown, as
+ * does one its source says was [replaced], which is asked for again. Every fetch, shown or in the
+ * background, passes the app's one gate (the shared client's), so a server that just failed is
+ * not sent a request per cover in view, and only so many go at once. [reconnected] has the covers
+ * that could not be fetched tried again once the network is back.
  */
 class Artwork(
     private val context: Context,
@@ -56,6 +74,20 @@ class Artwork(
     replaced: Flow<Set<String>>,
     private val resolve: suspend (artwork: String, sizePx: Int) -> Stream?,
     http: OkHttpClient,
+    private val saved: SavedAnswers? = null,
+    /**
+     * Who a cover's saved copy belongs to: the identity of the account whose source gives it
+     * (its server and user there), "" for one no account's, or null while that is not known, when
+     * nothing saved is read or kept for it. Saved copies are kept under it, so a source signed
+     * in again as someone else, by the owner or by restored settings, never shows another's.
+     */
+    private val ownerOf: (artwork: String) -> String? = { "" },
+    /**
+     * Whether a picture at a plain https address (a catalogue's icon, say) lives only on the
+     * internet: it then fails at once over a local network only, as the catalogue itself does,
+     * while one on the owner's own server still goes over the local network.
+     */
+    private val onInternet: (url: String) -> Boolean = { false },
 ) {
     // Covers wait their turn in a queue of their own: a fling asks for hundreds, and in the
     // shared client's queue they would hold up the next page of the list behind them. The
@@ -96,6 +128,21 @@ class Artwork(
     /** Goes up each time everything remembered is dropped, so shown covers know to load again. */
     val generation: StateFlow<Int> = _generation
 
+    // Covers whose fetch failed since the network was last back, to try again then; guarded by [inFlight].
+    private val failed = HashSet<String>()
+
+    // Saved covers, by size step and artwork, the server was asked for since everything was last
+    // dropped, or is being asked for now; a cover shown from what is saved is asked for once.
+    // Guarded by [inFlight].
+    private val asked = HashSet<String>()
+
+    // How many times each cover's saved copies were let go or made stale (dropped, replaced,
+    // refused); a fetch begun before that keeps nothing it brings. Guarded by [inFlight].
+    private val savedRevision = HashMap<String, Int>()
+
+    // The background asks, called off when everything is dropped.
+    private val asking = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     private val _versions = MutableStateFlow<Map<String, Int>>(emptyMap())
 
     /** How many times each cover was dropped on its own since everything last was, so a shown one knows to load again. */
@@ -103,7 +150,13 @@ class Artwork(
 
     init {
         scope.launch { changes.collect { clear() } }
-        scope.launch { replaced.collect { forget(it) } }
+        scope.launch {
+            replaced.collect {
+                // Their kept copies are old: shown until the new ones come, which are asked for again.
+                synchronized(inFlight) { asked.removeAll { key -> key.substringAfter('|') in it } }
+                forget(it)
+            }
+        }
     }
 
     fun cached(artwork: String, sizePx: Int): ImageBitmap? {
@@ -142,6 +195,7 @@ class Artwork(
                             // do not remember it as missing: the next try may succeed.
                             // Only the kind of failure: a cover's address can say what was browsed or played.
                             Log.w(TAG, "cannot load a cover: ${t.javaClass.simpleName}")
+                            synchronized(inFlight) { failed += artwork }
                             return@async null
                         }
                         synchronized(inFlight) {
@@ -172,6 +226,12 @@ class Artwork(
         }
     }
 
+    /** Tries again the covers that failed to load, for when the network is back: the screens showing them load them anew. */
+    fun reconnected() {
+        val again = synchronized(inFlight) { failed.toSet().also { failed.clear() } }
+        if (again.isNotEmpty()) forget(again)
+    }
+
     // A load no longer awaits [decode]. The last one gone calls it off and takes it out of the
     // map at once, so a row that comes back starts a decode of its own rather than joining one
     // that was called off.
@@ -190,6 +250,8 @@ class Artwork(
             // cover being fetched from a source that just left stops being read from it.
             inFlight.values.forEach { it.job.cancel() }
             inFlight.clear()
+            asking.coroutineContext.cancelChildren()
+            asked.clear()
             _versions.value = emptyMap()
             _generation.value += 1
         }
@@ -199,15 +261,7 @@ class Artwork(
     // under way finds its version changed and keeps out of the cache.
     private fun forget(artworks: Set<String>) {
         synchronized(inFlight) {
-            for (artwork in artworks) {
-                var step = step(0)
-                while (true) {
-                    cache.remove(key(artwork, step))
-                    if (step >= MAX_STEP) break
-                    step *= 2
-                }
-                missing.remove(artwork)
-            }
+            for (artwork in artworks) evict(artwork)
             _versions.value = _versions.value.toMutableMap().apply { for (artwork in artworks) this[artwork] = (this[artwork] ?: 0) + 1 }
         }
     }
@@ -217,17 +271,136 @@ class Artwork(
      * remembered as missing, when the source has none to give; an answer that is not a picture
      * counts as none, since this API answers a missing cover with an error message. A network
      * failure throws, so the cover is tried again next time rather than remembered as missing.
-     * What is thrown names the failure only: the address it went to carries a sign-in.
+     * What is thrown names the failure only: the address it went to carries a sign-in. A copy
+     * kept on the phone is decoded instead, at once, and the server asked afterwards; it stands
+     * in for the server only while the server is out of reach, never for a refused sign-in, an
+     * untrusted certificate or an error answer: such a refusal lets every saved copy of it go.
      */
     private suspend fun fetch(artwork: String, size: Int): Bitmap? {
-        val stream = if (isOpenPicture(artwork)) Stream(artwork) else resolve(artwork, size) ?: return null
-        val request = Request.Builder().url(stream.uri).apply { stream.headers.forEach { (k, v) -> header(k, v) } }.build()
+        val owner = ownerOf(artwork)
+        val keep = saved?.takeIf { owner != null } ?: return fetchBytes(artwork, size)?.let { decodeBytes(it, size) }
+        val key = key(artwork, size)
+        val revision = synchronized(inFlight) { savedRevision[artwork] ?: 0 }
         val bytes = try {
+            keep.cacheFirst(
+                savedKey(artwork, size, owner.orEmpty()),
+                fetch = { fetchBytes(artwork, size) ?: throw NoCover() },
+                // Only a picture is saved: an answer that is not one never replaces a good copy.
+                parse = { bytes -> bytes.takeIf(::isPicture) ?: throw NoCover() },
+                refreshLater = { _, refresh -> askLater(artwork, key, refresh) },
+                // Saved only while nothing let this cover's saved copies go since it was asked for.
+                current = { synchronized(inFlight) { (savedRevision[artwork] ?: 0) == revision } },
+            ).value
+        } catch (e: NoCover) {
+            return null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Turned down here too (a refused sign-in, a certificate, an error), not out of reach:
+            // every saved copy of it goes, and the sizes held in memory, so none stands in later.
+            // Nothing asks the screens to load it again: the failure itself shows nothing.
+            if (!outOfReach(classify(e))) {
+                withContext(keep.io) { unsave(artwork) }
+                synchronized(inFlight) { evict(artwork) }
+            }
+            throw e
+        }
+        return decodeBytes(bytes, size)
+    }
+
+    // Asks the server, in the background, for a cover shown from what was saved: one that differs
+    // is saved and replaces the one shown. Once per cover and size until everything is dropped.
+    private fun askLater(artwork: String, key: String, refresh: suspend () -> Boolean) {
+        if (!synchronized(inFlight) { asked.add(key) }) return
+        asking.launch {
+            try {
+                if (refresh()) forget(setOf(artwork))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val turnedDown = e !is NoCover && !outOfReach(classify(e))
+                synchronized(inFlight) {
+                    asked -= key
+                    // None there now: the saved copy goes on standing in rather than leave a blank.
+                    if (e !is NoCover) failed += artwork
+                }
+                // Turned down, not out of reach: every saved copy of it goes, on the phone too,
+                // so it never stands in again, offline or after a restart, until the server gives
+                // it again; and the one shown goes.
+                if (turnedDown) {
+                    saved?.let { keep -> withContext(keep.io) { unsave(artwork) } }
+                    forget(setOf(artwork))
+                }
+            }
+        }
+    }
+
+    // Under [inFlight]. Drops [artwork] from memory at every size, and whether it was missing;
+    // a fetch of it still on its way saves nothing.
+    private fun evict(artwork: String) {
+        savedRevision[artwork] = (savedRevision[artwork] ?: 0) + 1
+        var step = step(0)
+        while (true) {
+            cache.remove(key(artwork, step))
+            if (step >= MAX_STEP) break
+            step *= 2
+        }
+        missing.remove(artwork)
+    }
+
+    // Lets the saved copies of [artwork] go, at every size.
+    private fun unsave(artwork: String) {
+        synchronized(inFlight) { savedRevision[artwork] = (savedRevision[artwork] ?: 0) + 1 }
+        val keep = saved ?: return
+        val owner = ownerOf(artwork) ?: return
+        var step = step(0)
+        while (true) {
+            keep.remove(savedKey(artwork, step, owner))
+            if (step >= MAX_STEP) break
+            step *= 2
+        }
+    }
+
+    // The source has no cover to give for what was asked.
+    private class NoCover : Exception("no cover")
+
+    // A cover fetch that failed, naming only how ([trouble]): its address carries a sign-in.
+    private class CoverFailed(override val trouble: SourceTrouble) : IOException("cover fetch failed: $trouble"), Classified
+
+    // Whether [bytes] read as a picture at all, from their header alone.
+    private fun boundsOf(bytes: ByteArray) = BitmapFactory.Options().apply {
+        inJustDecodeBounds = true
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, this)
+    }
+
+    private fun isPicture(bytes: ByteArray) = boundsOf(bytes).let { it.outWidth > 0 && it.outHeight > 0 }
+
+    private fun decodeBytes(bytes: ByteArray, size: Int): Bitmap? {
+        val bounds = boundsOf(bytes)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val options = BitmapFactory.Options().apply { inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, size) }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    }
+
+    // The cover's bytes from its server, or null when it has none; a network failure throws.
+    private suspend fun fetchBytes(artwork: String, size: Int): ByteArray? = streamOf(artwork, size)?.let { fetchFrom(it) }
+
+    // Where the cover is fetched from, or null when its source has none to give.
+    private suspend fun streamOf(artwork: String, size: Int): Stream? =
+        if (isOpenPicture(artwork)) Stream(artwork, needsInternet = onInternet(artwork)) else resolve(artwork, size)
+
+    private suspend fun fetchFrom(stream: Stream): ByteArray? {
+        val request = Request.Builder().url(stream.uri).apply {
+            stream.headers.forEach { (k, v) -> header(k, v) }
+            // A cover only on the internet is held to it by the gate; one on a home server goes over the local network.
+            if (stream.needsInternet) needsInternet()
+        }.build()
+        return try {
             http.fetch(request) { reply ->
                 val body = reply.body
                 when {
                     reply.code == 404 -> null
-                    !reply.isSuccessful -> throw IOException("cover answered ${reply.code}")
+                    !reply.isSuccessful -> throw CoverFailed(statusTrouble(reply.code))
                     body == null -> null
                     // No type said is tried as a picture; the decode below tells.
                     body.contentType()?.let { it.type != "image" } == true -> null
@@ -237,14 +410,12 @@ class Artwork(
                     else -> body.source().readByteArray()
                 }
             }
+        } catch (e: CoverFailed) {
+            throw e
         } catch (e: IOException) {
-            throw IOException("cover fetch failed: ${e.javaClass.simpleName}")
-        } ?: return null
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        val options = BitmapFactory.Options().apply { inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, size) }
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+            // Named as every network failure is, so only being out of reach lets a saved copy stand in.
+            throw CoverFailed(classify(e))
+        }
     }
 
     // A phone picture read blocks its thread, so the coroutine being called off cannot stop it by
@@ -318,6 +489,9 @@ class Artwork(
     }
 
     private fun key(artwork: String, step: Int) = "$step|$artwork"
+
+    // Where a saved copy is kept: by size, owner and cover; one no account's by size and cover alone.
+    private fun savedKey(artwork: String, step: Int, owner: String) = if (owner.isEmpty()) key(artwork, step) else "$step|$owner|$artwork"
 
     // A picture at a public https address, such as an app's icon in a catalogue: it carries no
     // sign-in, so it is fetched as it is rather than asked of a source.

@@ -54,6 +54,9 @@
     <!-- Listens waiting for ListenBrainz go out when a connection comes back, and kept items
          download when a connection they may use is there. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Asks Android to keep the home Wi-Fi up when it has no way out to the internet, so the
+         owner's own servers stay in reach through it while mobile data carries the rest. -->
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
 
     <!-- Keeping items on the phone: a data sync foreground service shows how the downloads go,
          and the system's job scheduler starts it again after a restart or when a connection

@@ -1,5 +1,7 @@
 package io.github.xerootg.gemstone.sources.subsonic
 
+import io.github.xerootg.gemstone.sources.AskServer
+
 import io.github.xerootg.gemstone.media.MediaId
 import io.github.xerootg.gemstone.media.Rating
 import io.github.xerootg.gemstone.media.Ratings
@@ -72,7 +74,9 @@ internal class SubsonicRatings(
     }
 
     /** Null when saved; otherwise why not, with [ratings] showing what the server last said. */
-    suspend fun rate(song: String, rating: Rating): SourceTrouble? = withContext(Dispatchers.Default + NonCancellable) {
+    // Every read it makes is asked of the server ([AskServer]): whether a write is needed is never
+    // decided from a list saved earlier.
+    suspend fun rate(song: String, rating: Rating): SourceTrouble? = withContext(Dispatchers.Default + NonCancellable + AskServer) {
         lock.withLock {
             try {
                 apply(song, rating)

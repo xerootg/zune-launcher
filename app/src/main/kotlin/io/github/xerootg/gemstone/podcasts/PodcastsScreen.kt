@@ -27,7 +27,6 @@ import io.github.xerootg.gemstone.music.rememberPages
 import io.github.xerootg.gemstone.music.rememberPlace
 import io.github.xerootg.gemstone.sources.Account
 import io.github.xerootg.gemstone.sources.feeds.FeedSource
-import io.github.xerootg.gemstone.sources.troubleLine
 import io.github.xerootg.gemstone.ui.LetteredList
 import io.github.xerootg.gemstone.ui.LocalPalette
 import io.github.xerootg.gemstone.ui.MarkerShape
@@ -35,6 +34,7 @@ import io.github.xerootg.gemstone.ui.GemPivot
 import io.github.xerootg.gemstone.ui.GemScreen
 import io.github.xerootg.gemstone.ui.groupLetter
 import io.github.xerootg.gemstone.ui.rememberPullDown
+import io.github.xerootg.gemstone.ui.troubleLineNow
 import io.github.xerootg.gemstone.ui.Status
 
 /**
@@ -137,5 +137,6 @@ private fun Books(app: GemApp, actions: SpokenActions, open: (Screen, HeroOrigin
 }
 
 // Feeds failing together are not a server, and their line says so.
+@Composable
 private fun lineOf(problem: SourceProblem) =
-    if (problem.source == FeedSource.NAME) FeedSource.everyFeedLine(problem.trouble) else troubleLine(problem.trouble)
+    if (problem.source == FeedSource.NAME) FeedSource.everyFeedLine(problem.trouble) else troubleLineNow(problem.trouble, problem.keptAt)

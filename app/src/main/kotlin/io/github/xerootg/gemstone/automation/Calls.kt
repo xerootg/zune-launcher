@@ -1,7 +1,7 @@
 package io.github.xerootg.gemstone.automation
 
 import io.github.xerootg.gemstone.media.SourceTrouble
-import io.github.xerootg.gemstone.sources.troubleOf
+import io.github.xerootg.gemstone.net.classify
 import okhttp3.Call
 import okhttp3.ConnectionPool
 import okhttp3.Interceptor
@@ -40,12 +40,12 @@ fun failureOf(error: Throwable, sent: Boolean = false): Failure {
         error is ActionException -> error.failure
         chain.any { it is SentOnce } -> Failure.AskedAgain
         sent && chain.any { it is OnTheWay } -> if (chain.any { it is InterruptedIOException }) Failure.TimedOut else Failure.Dropped
-        sent && error is IOException -> if (troubleOf(error) == SourceTrouble.Untrusted) Failure.Untrusted else Failure.Unreachable
+        sent && error is IOException -> if (classify(error) == SourceTrouble.Untrusted) Failure.Untrusted else Failure.Unreachable
         // Read and call timeouts both arrive as this (a socket timeout is one too).
         error is InterruptedIOException -> Failure.TimedOut
-        else -> when (troubleOf(error)) {
+        else -> when (classify(error)) {
             SourceTrouble.Untrusted -> Failure.Untrusted
-            SourceTrouble.Unreachable -> Failure.Unreachable
+            SourceTrouble.Unreachable, SourceTrouble.Offline -> Failure.Unreachable
             else -> Failure.Unexpected
         }
     }

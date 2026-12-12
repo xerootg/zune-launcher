@@ -3,8 +3,10 @@ package io.github.xerootg.gemstone.media
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.Serializable
 
 /** What the owner thinks of a song: nothing yet, liked, or disliked. */
+@Serializable
 enum class Rating {
     Neutral,
     Liked,

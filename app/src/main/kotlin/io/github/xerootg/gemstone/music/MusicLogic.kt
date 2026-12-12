@@ -4,6 +4,7 @@ import io.github.xerootg.gemstone.media.Playable
 import io.github.xerootg.gemstone.media.RepeatMode
 import io.github.xerootg.gemstone.media.SourceTrouble
 import io.github.xerootg.gemstone.media.Unratable
+import io.github.xerootg.gemstone.net.reachWords
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.sign
@@ -51,10 +52,13 @@ fun nextRepeat(mode: RepeatMode): RepeatMode = when (mode) {
 fun notSavedLine(trouble: SourceTrouble): String = "not saved: " + when (trouble) {
     SourceTrouble.SignedOut -> "signed out"
     SourceTrouble.WrongSignIn -> "sign-in turned down"
-    SourceTrouble.Unreachable -> "server out of reach"
+    SourceTrouble.Offline, SourceTrouble.Unreachable -> reachWords(trouble)
     SourceTrouble.Untrusted -> "certificate not trusted"
     SourceTrouble.Failed -> "server error"
 }
+
+/** The one short line a rating kept on the phone to be sent later leaves on screen. */
+fun waitingLine(trouble: SourceTrouble): String = reachWords(trouble) + ": sent once back"
 
 /**
  * Why a song's rating stays greyed, and what would let it be rated where anything can. The

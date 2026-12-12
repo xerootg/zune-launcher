@@ -1,5 +1,7 @@
 package io.github.xerootg.gemstone.media
 
+import io.github.xerootg.gemstone.net.OFFLINE
+import io.github.xerootg.gemstone.net.UNREACHABLE_WORD
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -238,7 +240,9 @@ val NotOffered = MarketResult.Refused(MarketTrouble.NotOffered)
 
 /** Why a provider could not answer; each is one plain line on screen, after the provider's name. */
 enum class MarketTrouble(val line: String) {
-    Unreachable("cannot be reached right now; tap to try again"),
+    Offline("$OFFLINE; tap to try again"),
+    Unreachable("$UNREACHABLE_WORD; tap to try again"),
+    Untrusted("its certificate is not trusted by this phone"),
     SignedOut("not signed in: sign in again in settings, under media sources"),
     NotOffered("does not offer this"),
     Failed("answered with an error; tap to try again"),
@@ -249,7 +253,7 @@ enum class MarketTrouble(val line: String) {
 }
 
 /** How a provider can be asked again after [trouble]: anything but a call it does not offer. */
-val MarketTrouble.retryable: Boolean get() = this == MarketTrouble.Unreachable || this == MarketTrouble.Failed
+val MarketTrouble.retryable: Boolean get() = this == MarketTrouble.Offline || this == MarketTrouble.Unreachable || this == MarketTrouble.Failed
 
 /**
  * An album in a catalogue. [key] names it to its provider. [year] and [songCount] are null and

@@ -1,11 +1,16 @@
 package io.github.xerootg.gemstone.sources.gpodder
 
 import io.github.xerootg.gemstone.media.SourceTrouble
+import io.github.xerootg.gemstone.net.FakeNetwork
+import io.github.xerootg.gemstone.net.Reach
+import io.github.xerootg.gemstone.net.gatedClient
 import io.github.xerootg.gemstone.sources.feeds.Feed
 import io.github.xerootg.gemstone.sources.feeds.FeedEpisode
 import io.github.xerootg.gemstone.sources.feeds.FeedStore
 import io.github.xerootg.gemstone.sources.feeds.MemoryBlobs
 import io.github.xerootg.gemstone.sources.feeds.PlayState
+import java.time.Instant
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -23,8 +28,6 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
-import java.time.Instant
-import java.util.concurrent.TimeUnit
 
 class GpodderSyncTest {
     private lateinit var server: MockWebServer
@@ -200,6 +203,17 @@ class GpodderSyncTest {
         assertEquals(setOf(showA), store.sync().added)
         assertEquals(1, store.pendingPlays().size)
         assertEquals(0L, store.sync().subscriptionsSince)
+    }
+
+    @Test
+    fun withNoNetworkTheRoundFailsAtOnceAsOfflineLosingNothing() {
+        store.setPlay(showA, episode, PlayState(60_000, 200_000, false, now), startedMs = 0, save = true)
+        val offline = GpodderSync(GpodderClient(gatedClient(FakeNetwork(Reach.None)), server.url("/"), "ann", "pw", "phone"), store, "gpodder-1/phone", "Phone") { fresh += it }
+        val failure = assertThrows(GpodderException::class.java) { runBlocking { offline.run() } }
+        assertEquals(SourceTrouble.Offline, failure.trouble)
+        assertEquals(0, server.requestCount)
+        assertEquals(setOf(showA), store.sync().added)
+        assertEquals(1, store.pendingPlays().size)
     }
 
     @Test

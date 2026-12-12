@@ -1,5 +1,7 @@
 package io.github.xerootg.gemstone.keep
 
+import io.github.xerootg.gemstone.net.Gate
+
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -80,6 +82,12 @@ class FakeGoogle {
     /** Answer the notes sync with this status instead, while set. */
     @Volatile var status: Int? = null
 
+    /** Called as each read of the notes is answered, before the answer goes. */
+    @Volatile var onRead: (() -> Unit)? = null
+
+    /** A connection to the sign-in service through [gate], as the app makes one. */
+    fun auth(gate: Gate) = NoAlpnHttps(trusting.sslSocketFactory(), OkHostnameVerifier, gate = gate)
+
     init {
         server.useHttps(HandshakeCertificates.Builder().heldCertificate(certificate).build().sslSocketFactory(), false)
         // HTTP/1.1, as the tests were written against: no HTTP/2 connection shared between calls.
@@ -107,6 +115,7 @@ class FakeGoogle {
             return MockResponse().setBody(answer)
         }
         val from = (sent["targetVersion"] as? JsonPrimitive)?.content
+        onRead?.invoke()
         return reads[from]?.let { MockResponse().setBody(it) } ?: MockResponse().setResponseCode(500)
     }
 

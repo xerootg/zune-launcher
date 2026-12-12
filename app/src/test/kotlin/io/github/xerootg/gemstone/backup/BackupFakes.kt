@@ -35,6 +35,8 @@ class MapBlobs : Blobs {
 
     override fun has(name: String) = name in map
 
+    override fun names(): List<String> = map.keys.toList()
+
     override fun write(name: String, text: String?) {
         if (text == null) map.remove(name) else map[name] = text
     }

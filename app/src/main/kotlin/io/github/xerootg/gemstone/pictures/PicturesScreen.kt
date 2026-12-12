@@ -30,6 +30,7 @@ import io.github.xerootg.gemstone.ui.MenuAction
 import io.github.xerootg.gemstone.ui.GemPivot
 import io.github.xerootg.gemstone.ui.GemRow
 import io.github.xerootg.gemstone.ui.GemScreen
+import io.github.xerootg.gemstone.ui.keptLineNow
 import io.github.xerootg.gemstone.ui.Status
 import kotlinx.coroutines.CancellationException
 
@@ -84,6 +85,7 @@ private fun FolderSection(app: GemApp, source: ImmichSource?, albums: Boolean, o
     val palette = LocalPalette.current
     val overlay = LocalOverlay.current
     val revision = source?.revision?.collectAsState()?.value
+    val access = source?.access?.collectAsState()?.value
     var attempt by remember { mutableIntStateOf(0) }
     // Each read is kept with the source it came from: a refresh keeps the folders on screen, but
     // folders read from another source (or before the source went) are never shown for this one.
@@ -107,10 +109,13 @@ private fun FolderSection(app: GemApp, source: ImmichSource?, albums: Boolean, o
     }
     // One grid through every state, so the folders that end a wait fade in where its line stood.
     val list = (folders as? Folders.Shown)?.folders.orEmpty()
+    // Shown from what was kept, the line says so and how old it is; a tap asks again.
+    val kept = access?.let { keptLineNow(it) }
     val line: (@Composable () -> Unit)? = when (val now = folders) {
         Folders.Loading -> null
         is Folders.Failed -> { { Status(troubleLine(now.trouble), Modifier.gemPress(highlight = palette.text, onClick = retry)) } }
         is Folders.Shown -> when {
+            kept != null -> { { Status(kept, Modifier.gemPress(highlight = palette.text, onClick = retry)) } }
             list.isNotEmpty() -> null
             albums -> { { Status("no albums on the server yet") } }
             else -> { { Status("no pictures on the server yet") } }

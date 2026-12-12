@@ -1,5 +1,8 @@
 package io.github.xerootg.gemstone.todo.vikunja
 
+import io.github.xerootg.gemstone.media.SourceTrouble
+import io.github.xerootg.gemstone.net.Outboxes
+import io.github.xerootg.gemstone.net.troubleWords
 import io.github.xerootg.gemstone.sources.ServerAddress
 import io.github.xerootg.gemstone.sources.feeds.Blobs
 import kotlinx.coroutines.Dispatchers
@@ -9,12 +12,13 @@ import okhttp3.HttpUrl
 
 /**
  * The owner's Vikunja: signing in and out, and the to-do read with the account. Signing out ends
- * the session at the server as its web pages do, then forgets the account and every task kept.
+ * the session at the server as its web pages do, then forgets the account, every task kept and
+ * every change still waiting to be sent (the to-do lets its outbox go once no one is signed in).
  * Storage and the key store are only touched off the main thread.
  */
-class Vikunja(val account: VikunjaAccount, private val api: VikunjaApi, cache: Blobs, clock: () -> Long) {
+class Vikunja(val account: VikunjaAccount, private val api: VikunjaApi, cache: Blobs, outboxes: Outboxes<Held>, clock: () -> Long) {
     private val tokens = VikunjaTokens(account, api, clock)
-    val todo = VikunjaTodo(account, api, tokens, cache, clock)
+    val todo = VikunjaTodo(account, api, tokens, cache, outboxes, clock)
 
     /** How the server signs in, as its public facts say: the providers it offers, and whether a user name and password will do ([local], for a local or an LDAP account). */
     sealed interface LookUp {
@@ -35,6 +39,7 @@ class Vikunja(val account: VikunjaAccount, private val api: VikunjaApi, cache: B
             LookUp.Problem(
                 when (e.kind) {
                     VikunjaException.Kind.Offline -> if (ServerAddress.guessedHttps(typed)) ServerAddress.NO_HTTPS else "cannot reach the server: check the address and that the phone is online"
+                    VikunjaException.Kind.Untrusted -> troubleWords(SourceTrouble.Untrusted, "the server")
                     else -> "that address does not answer as a vikunja server"
                 },
             )
@@ -100,6 +105,7 @@ class Vikunja(val account: VikunjaAccount, private val api: VikunjaApi, cache: B
     } catch (e: VikunjaException) {
         when (e.kind) {
             VikunjaException.Kind.Offline -> "cannot reach the server: check that the phone is online, then try again"
+            VikunjaException.Kind.Untrusted -> troubleWords(SourceTrouble.Untrusted, "vikunja")
             VikunjaException.Kind.SignedOut -> "vikunja turned the sign-in down"
             // The server's own two-factor code is missing or wrong.
             else -> if (e.status == 412) twoFactor else if (e.status in 400..499) "vikunja turned the sign-in down" else "vikunja answered with an error"

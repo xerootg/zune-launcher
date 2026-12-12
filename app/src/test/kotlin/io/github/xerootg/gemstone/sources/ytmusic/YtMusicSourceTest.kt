@@ -110,6 +110,8 @@ class YtMusicSourceTest {
         val source = source { emptyList() }
         val cover = LateAddress.art(YtMusicSource.NAME, "https://lh3.googleusercontent.com/abc=w60-h60-l90-rj")
         assertEquals("https://lh3.googleusercontent.com/abc=w512-h512-l90-rj", source.cover(cover, 512)?.uri)
+        // Only ever on the internet, so a load of it is held to the internet.
+        assertTrue(source.cover(cover, 512)!!.needsInternet)
         assertEquals("https://yt3.ggpht.com/abc=s512", source.cover(LateAddress.art(YtMusicSource.NAME, "https://yt3.ggpht.com/abc=s576"), 512)?.uri)
         assertEquals("https://i.ytimg.com/vi/x/hq.jpg", source.cover(LateAddress.art(YtMusicSource.NAME, "https://i.ytimg.com/vi/x/hq.jpg"), 512)?.uri)
         assertNull(source.cover(LateAddress.art("other", "https://lh3.googleusercontent.com/abc"), 512))

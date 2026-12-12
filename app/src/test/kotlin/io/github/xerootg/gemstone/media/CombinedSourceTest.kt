@@ -69,6 +69,27 @@ class CombinedSourceTest {
     private suspend fun settle(check: () -> Boolean) = withTimeout(5_000) { while (!check()) delay(10) }
 
     @Test
+    fun aRatingIsOnlySentThroughTheSourceMadeForWhoItIsSentAs() = runBlocking {
+        val before = io.github.xerootg.gemstone.net.Identity("https://music.example/", "owner", "subsonic-1")
+        val after = io.github.xerootg.gemstone.net.Identity("https://music.example/", "someone", "subsonic-1")
+        val server = Fake("subsonic-1", listOf("a"))
+        val entries = MutableStateFlow(listOf(LabelledSource(server, "navidrome", before)))
+        val combined = CombinedSource(entries)
+        val a = server.tracks.single().id
+        assertEquals(before, combined.identityOf("subsonic-1"))
+        // The account was signed in again as someone else, its source not yet built again: a
+        // rating for the new identity does not go through the source made for the old one.
+        assertEquals(SourceTrouble.SignedOut, combined.rate(a, Rating.Liked, after))
+        assertEquals(Rating.Neutral, server.ratings.value[a])
+        assertNull(combined.rate(a, Rating.Liked, before))
+        assertEquals(Rating.Liked, server.ratings.value[a])
+        // Once the new source is listed, that identity is who it is.
+        entries.value = listOf(LabelledSource(server, "navidrome", after))
+        assertEquals(after, combined.identityOf("subsonic-1"))
+        assertEquals(SourceTrouble.SignedOut, combined.rate(a, Rating.Disliked, before))
+    }
+
+    @Test
     fun mergesListsAndRoutesByTheIdsSource() = runBlocking {
         val phone = Fake("local", listOf("b", "d"))
         val server = Fake("subsonic-1", listOf("a", "c"))

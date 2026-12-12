@@ -4,7 +4,7 @@ import io.github.xerootg.gemstone.media.SourceTrouble
 import io.github.xerootg.gemstone.sources.ServerException
 import io.github.xerootg.gemstone.sources.fetch
 import io.github.xerootg.gemstone.sources.sameServerOnly
-import io.github.xerootg.gemstone.sources.troubleOf
+import io.github.xerootg.gemstone.net.classify
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
@@ -110,7 +110,7 @@ internal class GpodderClient(http: OkHttpClient, val base: HttpUrl, val user: St
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            throw GpodderException(troubleOf(e))
+            throw GpodderException(classify(e))
         }
     }
 

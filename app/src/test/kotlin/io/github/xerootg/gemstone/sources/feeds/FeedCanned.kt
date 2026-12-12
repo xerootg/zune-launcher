@@ -106,6 +106,8 @@ class MemoryBlobs : Blobs {
 
     override fun has(name: String) = name in texts
 
+    override fun names(): List<String> = texts.keys.toList()
+
     override fun write(name: String, text: String?) {
         writes++
         if (text == null) texts.remove(name) else texts[name] = text

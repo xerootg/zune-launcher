@@ -10,10 +10,3 @@ fun onUnmeteredNetwork(context: Context): Boolean {
     val capabilities = connectivity.getNetworkCapabilities(connectivity.activeNetwork ?: return false) ?: return false
     return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
 }
-
-/** Whether the phone has a network that reaches the internet at all, metered or not. */
-fun online(context: Context): Boolean {
-    val connectivity = context.getSystemService(ConnectivityManager::class.java) ?: return false
-    val capabilities = connectivity.getNetworkCapabilities(connectivity.activeNetwork ?: return false) ?: return false
-    return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-}

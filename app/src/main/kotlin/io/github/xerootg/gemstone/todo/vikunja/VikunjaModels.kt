@@ -97,9 +97,14 @@ internal data class VikunjaTask(
     val priority: Int = 0,
     @SerialName("project_id") val projectId: Long = 0,
     val labels: List<VikunjaLabel>? = null,
+    val created: String? = null,
+    val description: String? = null,
 ) {
     /** The due instant in milliseconds, or null without one. */
     val dueMillis: Long? get() = dueOf(dueDate)
+
+    /** When the server made it, in milliseconds, or null when it does not say. */
+    val createdMillis: Long? get() = dueOf(created)
 
     companion object {
         /** [text] as an instant in milliseconds; null for none, the zero time or text that is not a time. */

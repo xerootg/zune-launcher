@@ -1,13 +1,17 @@
 package io.github.xerootg.gemstone.sources.audiobookshelf
 
 import io.github.xerootg.gemstone.media.SourceTrouble
+import io.github.xerootg.gemstone.net.SavedAnswers
 import io.github.xerootg.gemstone.sources.ServerException
+import io.github.xerootg.gemstone.sources.failFast
 import io.github.xerootg.gemstone.sources.fetch
-import io.github.xerootg.gemstone.sources.troubleOf
+import io.github.xerootg.gemstone.sources.through
+import io.github.xerootg.gemstone.net.classify
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import okhttp3.HttpUrl
@@ -17,8 +21,8 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
 /** A failed call. Its message names the kind of trouble and the HTTP status only, never an address. */
-internal class AbsException(trouble: SourceTrouble, aboutServer: Boolean = true, val status: Int? = null) :
-    ServerException(trouble, aboutServer, "audiobookshelf call failed: $trouble ${status ?: ""}")
+internal class AbsException(trouble: SourceTrouble, aboutServer: Boolean = true, val status: Int? = null, cause: Throwable? = null) :
+    ServerException(trouble, aboutServer, "audiobookshelf call failed: $trouble ${status ?: ""}", cause)
 
 /**
  * Builds and makes calls to one Audiobookshelf server. Every call has the shared client's
@@ -35,6 +39,8 @@ internal class AbsClient(
     val base: HttpUrl,
     auth: AbsAuth?,
     private val onRenewed: (AbsAuth) -> Unit,
+    /** Where the answers to reads are kept, to stand in while the server cannot be reached; none when null. */
+    val kept: SavedAnswers? = null,
     private val clock: () -> Long,
 ) {
     @Volatile
@@ -42,6 +48,14 @@ internal class AbsClient(
         private set
 
     private val renewing = Mutex()
+
+    /**
+     * How far the server's clock runs ahead of the phone's, as its last answer's date said; null
+     * before any answer gave one. Times the server notes are on its clock, the phone's on its own.
+     */
+    @Volatile
+    var serverAheadMs: Long? = null
+        private set
 
     /** The address of [path] under the server's address, with [params]. Carries no sign-in. */
     fun url(path: String, params: List<Pair<String, String>> = emptyList()): HttpUrl =
@@ -60,15 +74,32 @@ internal class AbsClient(
         return auth?.let { "Bearer ${it.access}" }
     }
 
-    suspend fun <T> get(path: String, params: List<Pair<String, String>>, reader: KSerializer<T>): T =
-        call(reader) { Request.Builder().url(url(path, params)) }
+    /**
+     * A read. Its answer is kept, when [kept] is given, to stand in while the server cannot be
+     * reached, unless it is where the owner is in an item ([PROGRESS]): that must be the server's own word.
+     */
+    suspend fun <T> get(path: String, params: List<Pair<String, String>>, reader: KSerializer<T>): T {
+        val key = if (path.startsWith(PROGRESS)) null else "$path?" + params.joinToString("&") { "${it.first}=${it.second}" }
+        return try {
+            kept.through(key, { call(TextReader) { Request.Builder().url(url(path, params)) } }) { text -> json.decodeFromString(reader, text) }
+        } catch (e: ServerException) {
+            throw e
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw AbsException(classify(e), cause = e)
+        }
+    }
 
-    suspend fun <T> post(path: String, body: JsonElement?, reader: KSerializer<T>?, headers: Map<String, String> = emptyMap()): T =
-        call(reader) {
+    suspend fun <T> post(path: String, body: JsonElement?, reader: KSerializer<T>?, headers: Map<String, String> = emptyMap()): T {
+        failFast()
+        return call(reader) {
             Request.Builder().url(url(path)).post((body?.toString() ?: "{}").toRequestBody(JSON)).apply { headers.forEach(::header) }
         }
+    }
 
     suspend fun patch(path: String, body: JsonElement) {
+        failFast()
         call<Unit>(null) { Request.Builder().url(url(path)).patch(body.toString().toRequestBody(JSON)) }
     }
 
@@ -109,6 +140,7 @@ internal class AbsClient(
 
     private suspend fun <T> send(request: Request, reader: KSerializer<T>?): T = try {
         http.fetch(request) { reply ->
+            reply.headers.getDate("Date")?.let { serverAheadMs = it.time - clock() }
             when (reply.code) {
                 401 -> throw AbsException(SourceTrouble.WrongSignIn, status = reply.code)
                 // Turned away from one item (a library the account may not read, say) is about
@@ -125,14 +157,15 @@ internal class AbsClient(
             @Suppress("UNCHECKED_CAST")
             if (reader == null) return@fetch Unit as T
             val text = reply.body?.string() ?: throw AbsException(SourceTrouble.Failed)
-            json.decodeFromString(reader, text)
+            // A read that is kept wants the text itself, to keep it once it reads well.
+            if (reader === TextReader) text as T else json.decodeFromString(reader, text)
         }
     } catch (e: AbsException) {
         throw e
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        throw AbsException(troubleOf(e))
+        throw AbsException(classify(e), cause = e)
     }
 
     // Calls about one book, episode, cover or listening session, under whatever path the server lives at.
@@ -145,6 +178,13 @@ internal class AbsClient(
         private val JSON = "application/json".toMediaType()
 
         private val ITEM_PATHS = listOf("/api/items/", "/api/session/", "/api/me/progress/")
+
+        /** Where the owner is in an item: never answered from what is kept. */
+        const val PROGRESS = "api/me/progress"
+
+        // Marks a read that wants the answer's text as it came: an object of its own, so no other
+        // reader of strings is taken for it.
+        private object TextReader : KSerializer<String> by String.serializer()
 
         val json = Json {
             ignoreUnknownKeys = true

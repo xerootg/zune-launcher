@@ -21,6 +21,8 @@ internal class LoginReply(val user: AbsUser? = null, val serverSettings: ServerS
 @Serializable
 internal class AbsUser(
     val id: String? = null,
+    /** Who the server says the sign-in belongs to. */
+    val username: String? = null,
     /** The old kind of token that never expires; still sent by servers that also send the two below. */
     val token: String? = null,
     /** A short-lived token, renewed with [refreshToken]; servers from version 2.26. */

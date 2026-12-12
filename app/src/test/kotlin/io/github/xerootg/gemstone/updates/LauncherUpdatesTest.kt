@@ -1,6 +1,11 @@
 package io.github.xerootg.gemstone.updates
 
+import io.github.xerootg.gemstone.net.FakeNetwork
+import io.github.xerootg.gemstone.net.Gate
+import io.github.xerootg.gemstone.net.Reach
+import io.github.xerootg.gemstone.net.internetOnly
 import io.github.xerootg.gemstone.sources.KeyValues
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -16,7 +21,6 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.util.concurrent.TimeUnit
 
 /** The release check against a server on this machine standing in for GitHub. */
 class LauncherUpdatesTest {
@@ -91,5 +95,31 @@ class LauncherUpdatesTest {
         assertEquals(ReleaseState.Failed("github answered with an error"), failed)
         // The page's ask was taken by the one already out, not sent again.
         assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun aCertificateThePhoneDoesNotTrustIsNamedSoNotAsGithubOutOfReach() = runBlocking {
+        val updates = LauncherUpdates(okhttp3.OkHttpClient.Builder().callTimeout(5, java.util.concurrent.TimeUnit.SECONDS).addInterceptor { throw javax.net.ssl.SSLPeerUnverifiedException("not its certificate") }.build(), values, 90, "0.2.9", scope, { now }, server.url("/latest").toString())
+        updates.check()
+        val failed = withTimeout(5_000) { updates.state.first { it is ReleaseState.Failed } }
+        assertEquals(ReleaseState.Failed("github's certificate is not trusted by this phone"), failed)
+    }
+
+    @Test
+    fun onANetworkThatReachesOnlyHomeGithubIsNotAskedAndTheDailyCheckStaysDue() = runBlocking {
+        val network = FakeNetwork(Reach.Local)
+        val updates = LauncherUpdates(http.internetOnly(Gate(network)), values, 90, "0.2.9", scope, { now }, server.url("/latest").toString())
+        updates.check()
+        val failed = withTimeout(5_000) { updates.state.first { it is ReleaseState.Failed } }
+        assertEquals(ReleaseState.Failed("offline: github is asked once the phone reaches the internet"), failed)
+        updates.checkIfDue(unmetered = true)
+        delay(200)
+        assertEquals(0, server.requestCount)
+
+        // Nothing was sent, so the day's check is still due once the internet is back.
+        network.reach.value = Reach.Internet
+        server.enqueue(MockResponse().setBody("""{"tag_name": "v0.2.10"}"""))
+        updates.checkIfDue(unmetered = true)
+        withTimeout(5_000) { while (server.requestCount < 1) delay(10) }
     }
 }

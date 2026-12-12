@@ -136,7 +136,8 @@ internal class YtMusicSource(
     override suspend fun cover(artwork: String, sizePx: Int): Stream? {
         if (LateAddress.artSourceOf(artwork) != NAME) return null
         val url = LateAddress.artKeyOf(artwork)?.takeIf { it.startsWith("https://") } ?: return null
-        return Stream(sized(url, sizePx))
+        // Its covers are on the service's own hosts, only ever on the internet.
+        return Stream(sized(url, sizePx), needsInternet = true)
     }
 
     override fun passesOver(id: MediaId) = id.source == NAME

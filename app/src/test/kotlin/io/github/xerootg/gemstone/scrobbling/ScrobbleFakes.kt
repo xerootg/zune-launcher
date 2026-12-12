@@ -1,6 +1,7 @@
 package io.github.xerootg.gemstone.scrobbling
 
 import io.github.xerootg.gemstone.sources.KeyValues
+import io.github.xerootg.gemstone.sources.feeds.Blobs
 import io.github.xerootg.gemstone.sources.SecretBox
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockWebServer
@@ -35,3 +36,9 @@ fun song(source: String = "local", kind: Reported = Reported.Music, durationMs: 
     PlayedItem(source, kind, track, "artist", "album", durationMs)
 
 fun listen(n: Int) = Listen("song $n", "artist", listenedAt = 1_700_000_000L + n)
+
+/** The account a test's listens wait for. */
+val listener = ScrobbleAccount("https://listens.example/", "owner")
+
+/** A queue of listens waiting for [account], kept in [blobs]. */
+fun listenQueue(blobs: Blobs, cap: Int = ListenQueue.CAP, account: () -> ScrobbleAccount? = { listener }) = ListenQueue(blobs, account, cap)

@@ -267,18 +267,33 @@ class SubsonicSourceTest {
         val source = source()
         answer(Canned.artists)
         source.artists()
-        server.enqueue(MockResponse().setResponseCode(500))
+        // The server goes away.
+        val port = server.port
+        server.shutdown()
         assertTrue(source.genres().isEmpty())
-        // Every new question fails at once with the same trouble; kept answers still serve.
+        // Every new question fails at once with the same trouble; out of reach, kept answers still serve.
         assertTrue(source.albumPage(0, 10).isEmpty())
-        assertEquals(SourceTrouble.Failed, source.access.value.trouble)
+        assertEquals(SourceTrouble.Unreachable, source.access.value.trouble)
         assertEquals(2, source.artists().size)
-        assertEquals(2, server.requestCount)
         // Afterwards the server is asked again.
+        server = MockWebServer().apply { start(port) }
         later()
         answer(Canned.albumList("A"))
         assertEquals(1, source.albumPage(0, 10).size)
-        assertEquals(3, server.requestCount)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun aServerErrorStopsAnswersKeptFromBeforeBeingGiven() = runBlocking {
+        val source = source()
+        answer(Canned.artists)
+        source.artists()
+        server.enqueue(MockResponse().setResponseCode(500))
+        assertTrue(source.genres().isEmpty())
+        assertEquals(SourceTrouble.Failed, source.access.value.trouble)
+        // Not out of reach: what was kept in memory before is not given as if nothing were wrong.
+        assertTrue(source.artists().isEmpty())
+        assertEquals(2, server.requestCount)
     }
 
     @Test

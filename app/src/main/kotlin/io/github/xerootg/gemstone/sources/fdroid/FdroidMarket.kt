@@ -12,7 +12,11 @@ import io.github.xerootg.gemstone.media.MarketResult
 import io.github.xerootg.gemstone.media.MarketTrouble
 import io.github.xerootg.gemstone.media.MarketUpdate
 import io.github.xerootg.gemstone.media.PageAsk
+import io.github.xerootg.gemstone.media.SourceTrouble
+import io.github.xerootg.gemstone.net.classify
 import io.github.xerootg.gemstone.updates.githubRepository
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,8 +28,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.io.IOException
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * F-Droid's official repository as the marketplace's app catalogue, read from the compact copy
@@ -366,7 +368,13 @@ class FdroidMarket(
             val (trouble, line) = when (e) {
                 is CatalogueRefused -> MarketTrouble.Failed to if (kept != null) "the new catalogue failed its check, so the last good one stays; tap to try again" else "the catalogue failed its check and was not used; tap to try again"
                 is ServerRefused -> MarketTrouble.Failed to MarketTrouble.Failed.line
-                is IOException -> MarketTrouble.Unreachable to MarketTrouble.Unreachable.line
+                // Held back for want of the internet: nothing was sent, and the line says offline.
+                // A certificate the phone will not take is named as such, never as out of reach.
+                is IOException -> when (classify(e)) {
+                    SourceTrouble.Offline -> MarketTrouble.Offline to MarketTrouble.Offline.line
+                    SourceTrouble.Untrusted -> MarketTrouble.Untrusted to MarketTrouble.Untrusted.line
+                    else -> MarketTrouble.Unreachable to MarketTrouble.Unreachable.line
+                }
                 else -> MarketTrouble.Failed to "the catalogue could not be read; tap to try again"
             }
             lastTrouble = trouble

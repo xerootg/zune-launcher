@@ -1,9 +1,11 @@
 package io.github.xerootg.gemstone.sources.subsonic
 
 import io.github.xerootg.gemstone.media.SourceTrouble
+import io.github.xerootg.gemstone.net.SavedAnswers
 import io.github.xerootg.gemstone.sources.ServerException
 import io.github.xerootg.gemstone.sources.fetch
-import io.github.xerootg.gemstone.sources.troubleOf
+import io.github.xerootg.gemstone.sources.through
+import io.github.xerootg.gemstone.net.classify
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl
@@ -22,9 +24,10 @@ internal class SubsonicException(trouble: SourceTrouble, val code: Int? = null, 
 /**
  * Builds and makes calls to one server's API. Every call has the shared client's timeouts and
  * is cancelled with the coroutine that made it, and every way it can fail comes out as a
- * [SubsonicException].
+ * [SubsonicException]. The answers to reads (the API's calls named get or search; the others
+ * change something) are kept in [kept], when given, to stand in while the server cannot be reached.
  */
-internal class SubsonicClient(private val http: OkHttpClient, val base: HttpUrl, val auth: SubsonicAuth?) {
+internal class SubsonicClient(private val http: OkHttpClient, val base: HttpUrl, val auth: SubsonicAuth?, val kept: SavedAnswers? = null) {
     /** The address of [endpoint] with [params]; [signed] adds the sign-in, which only the extension list may go without. */
     fun url(endpoint: String, params: List<Pair<String, String>> = emptyList(), signed: Boolean = true): HttpUrl {
         val builder = base.newBuilder().addPathSegment("rest").addPathSegment("$endpoint.view")
@@ -38,12 +41,17 @@ internal class SubsonicClient(private val http: OkHttpClient, val base: HttpUrl,
 
     suspend fun get(endpoint: String, params: List<Pair<String, String>> = emptyList(), signed: Boolean = true): Response {
         val request = Request.Builder().url(url(endpoint, params, signed)).build()
+        // Kept by the call and its own parameters, never the sign-in's, which change each call.
+        val key = if (endpoint.startsWith("get") || endpoint.startsWith("search")) "$endpoint?" + params.joinToString("&") { "${it.first}=${it.second}" } else null
         return try {
-            http.fetch(request) { reply ->
-                // Some servers, or a proxy in front of them, answer a bad sign-in with HTTP itself.
-                if (reply.code == 401 || reply.code == 403) throw SubsonicException(SourceTrouble.WrongSignIn)
-                if (!reply.isSuccessful) throw SubsonicException(SourceTrouble.Failed, status = reply.code)
-                val text = reply.body?.string() ?: throw SubsonicException(SourceTrouble.Failed)
+            kept.through(key, {
+                http.fetch(request) { reply ->
+                    // Some servers, or a proxy in front of them, answer a bad sign-in with HTTP itself.
+                    if (reply.code == 401 || reply.code == 403) throw SubsonicException(SourceTrouble.WrongSignIn)
+                    if (!reply.isSuccessful) throw SubsonicException(SourceTrouble.Failed, status = reply.code)
+                    reply.body?.string() ?: throw SubsonicException(SourceTrouble.Failed)
+                }
+            }) { text ->
                 val response = json.decodeFromString(Envelope.serializer(), text).response
                 if (response.status != "ok") {
                     val code = response.error?.code
@@ -51,12 +59,12 @@ internal class SubsonicClient(private val http: OkHttpClient, val base: HttpUrl,
                 }
                 response
             }
-        } catch (e: SubsonicException) {
+        } catch (e: ServerException) {
             throw e
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            throw SubsonicException(troubleOf(e))
+            throw SubsonicException(classify(e))
         }
     }
 

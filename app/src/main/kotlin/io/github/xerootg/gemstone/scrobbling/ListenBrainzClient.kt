@@ -2,7 +2,7 @@ package io.github.xerootg.gemstone.scrobbling
 
 import io.github.xerootg.gemstone.media.SourceTrouble
 import io.github.xerootg.gemstone.sources.fetch
-import io.github.xerootg.gemstone.sources.troubleOf
+import io.github.xerootg.gemstone.net.classify
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -97,7 +97,7 @@ class ListenBrainzClient(http: OkHttpClient, private val base: HttpUrl, private 
                 }
             }
         } catch (e: IOException) {
-            TokenCheck.Trouble(troubleOf(e))
+            TokenCheck.Trouble(classify(e))
         } catch (e: IllegalArgumentException) {
             TokenCheck.Invalid
         }

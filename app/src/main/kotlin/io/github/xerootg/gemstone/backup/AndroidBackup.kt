@@ -52,7 +52,7 @@ fun settingsBackup(context: Context, box: SecretBox): SettingsBackup {
         files = SettingAreas.associate { it.file to PreferenceFile(context.getSharedPreferences(it.file, Context.MODE_PRIVATE)) },
         texts = mapOf(
             FileAreas.PODCASTS to TextFile(FileBlobs(File(context.filesDir, StoredFiles.FEEDS_DIR)), FeedStore.STATE),
-            FileAreas.LISTENS to TextFile(FileBlobs(File(noBackup, StoredFiles.LISTENS_DIR)), ListenQueue.NAME),
+            FileAreas.LISTENS to TextFile(ListenQueue.asOneFile(FileBlobs(File(noBackup, StoredFiles.LISTENS_DIR))), ListenQueue.OLD_NAME),
             FileAreas.KEPT to TextFile(FileBlobs(File(noBackup, StoredFiles.KEPT_DIR)), KeptStore.FILE),
         ),
         box = box,

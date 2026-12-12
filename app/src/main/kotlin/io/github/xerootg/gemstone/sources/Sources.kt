@@ -1,17 +1,22 @@
 package io.github.xerootg.gemstone.sources
 
 import android.util.Log
+import io.github.xerootg.gemstone.data.HashedFiles
 import io.github.xerootg.gemstone.media.CombinedSource
 import io.github.xerootg.gemstone.media.LabelledSource
 import io.github.xerootg.gemstone.media.MarketProvider
 import io.github.xerootg.gemstone.media.MediaSource
 import io.github.xerootg.gemstone.media.Shelf
+import io.github.xerootg.gemstone.net.Identity
+import io.github.xerootg.gemstone.net.Outboxes
+import io.github.xerootg.gemstone.net.SavedAnswers
 import io.github.xerootg.gemstone.sources.audiobookshelf.AbsAuth
 import io.github.xerootg.gemstone.sources.audiobookshelf.AbsClient
 import io.github.xerootg.gemstone.sources.audiobookshelf.AbsDevice
 import io.github.xerootg.gemstone.sources.audiobookshelf.AbsSignIn
 import io.github.xerootg.gemstone.sources.audiobookshelf.AbsSignInResult
 import io.github.xerootg.gemstone.sources.audiobookshelf.AudiobookshelfSource
+import io.github.xerootg.gemstone.sources.audiobookshelf.WaitingPlace
 import io.github.xerootg.gemstone.sources.feeds.FeedSource
 import io.github.xerootg.gemstone.sources.gpodder.GpodderAuth
 import io.github.xerootg.gemstone.sources.gpodder.GpodderClient
@@ -29,9 +34,9 @@ import io.github.xerootg.gemstone.sources.jellyfin.JellyfinSignIn
 import io.github.xerootg.gemstone.sources.jellyfin.JellyfinSignInResult
 import io.github.xerootg.gemstone.sources.jellyfin.JellyfinSource
 import io.github.xerootg.gemstone.sources.jellyfin.PhoneCodecs
+import io.github.xerootg.gemstone.sources.subsonic.SignIn
 import io.github.xerootg.gemstone.sources.subsonic.SubsonicAuth
 import io.github.xerootg.gemstone.sources.subsonic.SubsonicClient
-import io.github.xerootg.gemstone.sources.subsonic.SignIn
 import io.github.xerootg.gemstone.sources.subsonic.SubsonicSignIn
 import io.github.xerootg.gemstone.sources.subsonic.SubsonicSource
 import kotlinx.coroutines.CoroutineScope
@@ -48,6 +53,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
+import java.io.File
 import java.security.SecureRandom
 
 /**
@@ -69,6 +75,18 @@ class Sources(
     private val clientInfo: JellyfinClientInfo,
     /** The catalogues switched on now, for pages that list where music can come from. */
     val switched: StateFlow<List<SwitchedCatalogue>> = MutableStateFlow(emptyList()),
+    /** The outboxes places in books wait in to be written to their server, one per account identity; none kept when null. */
+    private val placeOutboxes: Outboxes<WaitingPlace>? = null,
+    /** Where each account's answers to its reads are kept, a folder per account, to show while its server cannot be reached; none kept when null. */
+    private val answersDir: File? = null,
+    /**
+     * Lets go, before the sources are built again, everything else still waiting to be sent as an
+     * identity whose account has just been signed in as someone else (ratings, say): it returns
+     * once nothing of it is on its way, so nothing made as the old identity can go as the new one.
+     */
+    private val identityGone: suspend (Identity) -> Unit = {},
+    /** Lets every resting server be asked again ([io.github.xerootg.gemstone.net.Gate.forgive]), for when the owner asks. */
+    private val forgive: () -> Unit = {},
     /**
      * Gives each server its place in the library: by default itself; offline listening wraps it
      * so its lists show what is kept while it cannot be reached. A catalogue keeps no lists of
@@ -115,6 +133,14 @@ class Sources(
 
     private val _ready = MutableStateFlow(false)
 
+    private val _identities = MutableStateFlow<Set<Identity>>(emptySet())
+
+    /**
+     * Who each saved account is ([identityOf]), once the sources have been built: what waits to
+     * be sent is only ever sent as one of these, and whatever waited for any other is let go.
+     */
+    val identities: StateFlow<Set<Identity>> = _identities
+
     /**
      * Whether the saved accounts' sources have been built at least once, so a page laid out by
      * what the sources list can wait for that rather than change its layout under the owner.
@@ -132,10 +158,17 @@ class Sources(
     /** The covers that changed one by one, by artwork, so only those remembered are dropped: a podcast feed giving a show or an episode a new picture. */
     val coversReplaced: Flow<Set<String>> = feeds.pictureChanges
 
+    // One per account and identity, shared by every source made for it, by folder name. Made
+    // before the build below is launched, which may reach it at once on another thread.
+    private val answers = HashMap<String, SavedAnswers>()
+
     init {
         // Built once at the start, and again whenever a catalogue is switched on or off, so it
         // joins or leaves the library and the marketplace at once.
         scope.launch { switched.collect { rebuild() } }
+        // Saved answers of an account no longer there, or no longer who it was (restored
+        // settings, an earlier version's folders), go.
+        answersDir?.let { dir -> scope.launch(Dispatchers.IO) { sweepAnswers(dir, store.accounts.value) } }
     }
 
     /**
@@ -182,7 +215,10 @@ class Sources(
             is AbsSignInResult.Done -> {
                 // The sign-in this one replaces, still holding its own tokens.
                 val replaced = id?.let { _servers.value[it] }
-                save(id, Account.AUDIOBOOKSHELF, result.address, user, result.label) {
+                // A key says nothing of whose it is, so the account is named by who the server says
+                // it belongs to; when it does not say, a key signed in again may be another user's,
+                // and what waited for the account before is let go.
+                save(id, Account.AUDIOBOOKSHELF, result.address, result.user ?: user, result.label, unsureWho = useKey && result.user == null) {
                     AbsClient.json.encodeToString(AbsAuth.serializer(), result.auth)
                 }.also { refused ->
                     // Its refresh token would otherwise stay live on the server until it runs out.
@@ -222,13 +258,14 @@ class Sources(
     }
 
     // Saves a proven sign-in as the account [id] (or a new one) and builds its source again.
-    private suspend fun save(id: String?, kind: String, address: HttpUrl, user: String, named: String, device: String = "", secret: () -> String): String? =
+    private suspend fun save(id: String?, kind: String, address: HttpUrl, user: String, named: String, device: String = "", unsureWho: Boolean = false, secret: () -> String): String? =
         withContext(Dispatchers.IO) {
             val accountId = id ?: newId(kind)
             // Two servers that call themselves the same need telling apart.
             val taken = store.accounts.value.any { it.id != accountId && it.label == named }
             val label = if (taken) "$named (${address.host})" else named
             val account = Account(accountId, kind, address.toString(), user, label, device)
+            val before = store.accounts.value.firstOrNull { it.id == accountId }
             try {
                 store.save(account, secret())
             } catch (e: Exception) {
@@ -236,17 +273,31 @@ class Sources(
                 Log.w(TAG, "cannot seal the sign-in: ${e.javaClass.simpleName}")
                 return@withContext CANNOT_SAVE
             }
+            // The source of the sign-in before goes first, so nothing it still reads is kept after.
             forget(account.id)
+            // A new sign-in may be to another server: nothing saved from before stands for it.
+            dropAnswers(account.id)
+            // What waits goes only as the server and user it was made under; signing in again to
+            // the same one keeps it. Another identity's outboxes are let go before the sources are
+            // built again, each once nothing of it is on its way: the old source is closed above,
+            // and the new one is only built after.
+            if (before != null && (unsureWho || identityOf(before) != identityOf(account))) {
+                val gone = identityOf(before)
+                placeOutboxes?.retire(gone)
+                identityGone(gone)
+            }
             rebuild()
             null
         }
 
-    /** Signs out of the account: forgets it and its sign-in on this phone. */
+    /** Signs out of the account: forgets it and its sign-in on this phone, and any change still waiting for it. */
     fun remove(id: String) {
         val source = _servers.value[id]
         store.remove(id)
         scope.launch {
+            // The source goes first, so nothing it still reads or sends is kept after.
             forget(id)
+            dropAnswers(id)
             rebuild()
             // After it is gone from the phone, so a slow server does not hold the list up.
             source?.signOut()
@@ -260,8 +311,14 @@ class Sources(
 
     /** Asks every server in trouble again at once, and the feeds when none could be read; the owner tapped a line saying something could not be read. */
     fun retry() {
+        forgive()
         _servers.value.values.forEach(ServerSource::retry)
         if (feeds.access.value.trouble != null) feeds.freshen(Shelf.Podcasts, force = true)
+    }
+
+    /** Has every server send what waited on the phone for it; see [ServerSource.sendWaiting]. */
+    fun sendWaiting() {
+        _servers.value.values.forEach(ServerSource::sendWaiting)
     }
 
     // Publishes inside the lock, so two rebuilds racing cannot leave the older list in place.
@@ -272,7 +329,7 @@ class Sources(
         val servers = accounts.mapNotNull { account ->
             val kept = built[account.id]?.takeIf { it.first == account }?.second
             if (kept == null) forget(account.id)
-            (kept ?: create(account))?.also { built[account.id] = account to it }?.let { LabelledSource(place(it), account.label) }
+            (kept ?: create(account))?.also { built[account.id] = account to it }?.let { LabelledSource(place(it), account.label, identityOf(account)) }
         }
         _servers.value = built.mapValues { it.value.second }
         val catalogues = switched.value
@@ -280,8 +337,39 @@ class Sources(
         entries.value = phone() + servers + catalogues.map { LabelledSource(it.source, it.label) }
         val there = entries.value.mapTo(HashSet()) { it.source }
         placed.entries.removeAll { (_, stands) -> (stands !in there).also { gone -> if (gone) (stands as? AutoCloseable)?.close() } }
+        val identities = accounts.mapTo(HashSet(), ::identityOf)
+        // Every outbox of places on the phone whose account is gone, or now someone else, goes.
+        placeOutboxes?.keepOnly(identities) { true }
+        _identities.value = identities
         _ready.value = true
     }
+
+    /**
+     * Who the account that the source named [source] belongs to is, as the library lists its
+     * source now; null for a source that is not a saved account. Read from the same list ratings
+     * are sent through, not from the accounts as saved: while an account is being signed in
+     * again, its old source is still listed under its old identity until the new one replaces
+     * it, so nothing is ever written as the new identity through the old source.
+     */
+    fun identityOf(source: String): Identity? = library.identityOf(source)
+
+    // Kept in a folder named by the account and who it is ([answersFolder]), so an account whose
+    // server or user changed, by the owner or by restored settings, never reads another's.
+    private fun answersOf(account: Account): SavedAnswers? =
+        answersDir?.let { dir ->
+            val name = answersFolder(account)
+            synchronized(answers) { answers.getOrPut(name) { SavedAnswers(HashedFiles(File(dir, name), SavedAnswers.LIMIT_BYTES)) } }
+        }
+
+    // Lets every answer saved for account [id] go, as whoever it was; a read still on its way
+    // cannot put one back. Folders of identities no account has now go too.
+    private fun dropAnswers(id: String) {
+        val dir = answersDir ?: return
+        synchronized(answers) { answers.filterKeys { answersFolderOf(it) == id }.values.forEach(SavedAnswers::clear) }
+        sweepAnswers(dir, store.accounts.value)
+    }
+
+    private fun placesOf(account: Account) = placeOutboxes?.of(identityOf(account))
 
     private fun place(source: MediaSource): MediaSource = placed.getOrPut(source) { inLibrary(source) }
 
@@ -300,14 +388,14 @@ class Sources(
                 null
             }
         }
-        return SubsonicSource(account.id, SubsonicClient(http, base, auth), warn = { Log.w("SubsonicSource", it) })
+        return SubsonicSource(account.id, SubsonicClient(http, base, auth, answersOf(account)), warn = { Log.w("SubsonicSource", it) })
     }
 
     private fun jellyfin(account: Account, secret: String?): ServerSource? {
         val base = account.address.toHttpUrlOrNull() ?: return null
         val auth = jellyfinAuth(secret)
         // Signed out, there are no calls to make, so the device id only has to be well formed.
-        val client = JellyfinClient(http, base, clientInfo, auth?.deviceId ?: newDeviceId(), auth)
+        val client = JellyfinClient(http, base, clientInfo, auth?.deviceId ?: newDeviceId(), auth, answersOf(account))
         return JellyfinSource(account.id, client, { PhoneCodecs.probed }, warn = { Log.w("JellyfinSource", it) })
     }
 
@@ -325,8 +413,8 @@ class Sources(
                 Log.w(TAG, "cannot seal the renewed sign-in: ${e.javaClass.simpleName}")
             }
         }
-        val client = AbsClient(http, base, absAuth(secret), renewed, System::currentTimeMillis)
-        return AudiobookshelfSource(account.id, client, AbsDevice(clientInfo.version, clientInfo.device), warn = { Log.w("AudiobookshelfSource", it) })
+        val client = AbsClient(http, base, absAuth(secret), renewed, answersOf(account), System::currentTimeMillis)
+        return AudiobookshelfSource(account.id, client, AbsDevice(clientInfo.version, clientInfo.device), warn = { Log.w("AudiobookshelfSource", it) }, places = placesOf(account))
     }
 
     private fun gpodder(account: Account, secret: String?): ServerSource? {
@@ -344,7 +432,7 @@ class Sources(
 
     private fun immich(account: Account, secret: String?): ServerSource? {
         val base = account.address.toHttpUrlOrNull() ?: return null
-        return ImmichSource(account.id, secret?.let { ImmichClient(http, base, it) })
+        return ImmichSource(account.id, secret?.let { ImmichClient(http, base, it, answersOf(account)) })
     }
 
     // The sources that are always there: the phone's own media and the feeds subscribed to on it.
@@ -373,6 +461,24 @@ class Sources(
         const val ONE_IMMICH = "only one immich server at a time: sign out of the one there first"
         private const val IMMICH_LABEL = "immich"
         private const val TAG = "Sources"
+
+        /** The folder an account's saved answers are kept in: the account's id, then who it is. */
+        fun answersFolder(account: Account) = "${account.id}-${identityOf(account).fileKey}"
+
+        // The account id a folder of saved answers belongs to.
+        private fun answersFolderOf(name: String) = name.substringBeforeLast('-')
+
+        /**
+         * Lets go every folder of saved answers in [dir] that no account in [accounts] keeps now,
+         * as it is now: an account gone, or signed in as someone else, here or by restored settings.
+         */
+        fun sweepAnswers(dir: File, accounts: List<Account>) {
+            val keep = accounts.mapTo(HashSet(), ::answersFolder)
+            dir.listFiles()?.filter { it.isDirectory && it.name !in keep }?.forEach { it.deleteRecursively() }
+        }
+
+        /** Who [account] is: its server, its user there, and the account itself. */
+        fun identityOf(account: Account) = Identity(account.address, account.user, account.id)
 
         /** A new account's id, which is also its source name: no colons, unique enough for one phone. */
         fun newId(kind: String, random: SecureRandom = SecureRandom()): String =

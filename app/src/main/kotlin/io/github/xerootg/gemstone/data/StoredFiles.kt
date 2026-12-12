@@ -54,4 +54,17 @@ object StoredFiles {
 
     /** The folder outside backups and the settings export of the Vikunja tasks last read. */
     const val VIKUNJA_DIR = "vikunja"
+
+    /**
+     * The folder outside backups and the settings export of the changes made while their server
+     * could not be reached (ratings, ticks, new tasks, places in books), each waiting to be sent
+     * once the network or the server is back.
+     */
+    const val WAITING_DIR = "waiting"
+
+    /**
+     * The folder outside backups and the settings export of the servers' last answers, which
+     * lists are shown from while their server cannot be reached.
+     */
+    const val ANSWERS_DIR = "answers"
 }

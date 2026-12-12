@@ -3,7 +3,7 @@ package io.github.xerootg.gemstone.sources.feeds
 import io.github.xerootg.gemstone.media.SourceTrouble
 import io.github.xerootg.gemstone.sources.ServerException
 import io.github.xerootg.gemstone.sources.fetch
-import io.github.xerootg.gemstone.sources.troubleOf
+import io.github.xerootg.gemstone.net.classify
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -65,7 +65,7 @@ internal class FeedFetcher(http: OkHttpClient, private val parser: FeedParser) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            throw FeedException(troubleOf(e))
+            throw FeedException(classify(e))
         } ?: return Fetched.Unchanged
         val (read, landed) = reply
         val (bytes, newEtag, newModified) = read

@@ -42,7 +42,7 @@ class MixLinesTest {
         val artist = MixSeed.Artist("Air")
         assertEquals("YouTube Music: no sure match for this song", mixLine(MixStart.NoMatch("YouTube Music"), song))
         assertEquals("YouTube Music: no mix of this artist", mixLine(MixStart.Empty("YouTube Music"), artist))
-        assertEquals("YouTube Music: cannot be reached right now", mixLine(MixStart.Refused("YouTube Music", MarketTrouble.Unreachable), song))
+        assertEquals("YouTube Music: unreachable", mixLine(MixStart.Refused("YouTube Music", MarketTrouble.Unreachable), song))
         assertEquals("YouTube Music: this provider needs an update", mixLine(MixStart.Refused("YouTube Music", MarketTrouble.NeedsUpdate), song))
         assertEquals("YouTube Music: no mix of this artist", mixLine(MixStart.Refused("YouTube Music", MarketTrouble.NotOffered), artist))
     }

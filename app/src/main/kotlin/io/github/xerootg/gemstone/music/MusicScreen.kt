@@ -37,7 +37,6 @@ import io.github.xerootg.gemstone.motion.ScreenMotion
 import io.github.xerootg.gemstone.motion.SectionMoves
 import io.github.xerootg.gemstone.motion.gemPress
 import io.github.xerootg.gemstone.sources.Account
-import io.github.xerootg.gemstone.sources.troubleLine
 import io.github.xerootg.gemstone.ui.AllLines
 import io.github.xerootg.gemstone.ui.LetterIndex
 import io.github.xerootg.gemstone.ui.Seek
@@ -57,6 +56,7 @@ import io.github.xerootg.gemstone.ui.groupLetter
 import io.github.xerootg.gemstone.ui.lettered
 import io.github.xerootg.gemstone.ui.rememberPullDown
 import io.github.xerootg.gemstone.ui.rememberPivotState
+import io.github.xerootg.gemstone.ui.troubleLineNow
 import io.github.xerootg.gemstone.ui.Status
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -114,7 +114,7 @@ fun MusicScreen(app: GemApp, requestAccess: () -> Unit, open: (Screen, HeroOrigi
                     for (problem in troubles) {
                         if (Shelf.Music !in problem.shelves) continue
                         Status(
-                            "${problem.label}: ${troubleLine(problem.trouble)}",
+                            "${problem.label}: ${troubleLineNow(problem.trouble, problem.keptAt)}",
                             Modifier.gemPress(highlight = palette.text, onClick = app.sources::retry),
                         )
                     }

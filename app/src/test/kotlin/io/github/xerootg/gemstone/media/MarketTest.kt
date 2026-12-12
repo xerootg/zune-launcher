@@ -62,7 +62,7 @@ class MarketTest {
     @Test
     fun onlyTroubleThatAskingAgainCanMendIsRetried() {
         assertEquals(
-            setOf(MarketTrouble.Unreachable, MarketTrouble.Failed),
+            setOf(MarketTrouble.Offline, MarketTrouble.Unreachable, MarketTrouble.Failed),
             MarketTrouble.entries.filter { it.retryable }.toSet(),
         )
     }

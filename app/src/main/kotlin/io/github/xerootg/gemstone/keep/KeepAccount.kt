@@ -1,5 +1,7 @@
 package io.github.xerootg.gemstone.keep
 
+import io.github.xerootg.gemstone.media.SourceTrouble
+import io.github.xerootg.gemstone.net.troubleWords
 import io.github.xerootg.gemstone.sources.KeyValues
 import io.github.xerootg.gemstone.sources.SecretBox
 import kotlinx.coroutines.Dispatchers
@@ -45,8 +47,11 @@ class KeepAccount(
         data class SignedIn(val email: String) : State
     }
 
-    /** Why no access token could be had. */
-    class Trouble(val line: String, val signedOut: Boolean = false) : Exception(line)
+    /**
+     * Why no access token could be had. [unreached] is set when Google could not be reached at
+     * all (the phone offline, or Google not answering), so nothing that waited on the token was sent.
+     */
+    class Trouble(val line: String, val signedOut: Boolean = false, val unreached: SourceTrouble? = null) : Exception(line)
 
     @Serializable
     private class Stored(val email: String, val token: String, val deviceId: String)
@@ -111,7 +116,8 @@ class KeepAccount(
             master to auth.access(master, deviceId, KeepApi.SCOPES, KeepApi.APP, clock)
         } catch (e: GoogleAuth.Failure) {
             return@withContext when (e.kind) {
-                GoogleAuth.Failure.Kind.Unreachable -> UNREACHABLE
+                GoogleAuth.Failure.Kind.Unreachable -> if (e.trouble == SourceTrouble.Offline) SIGN_IN_OFFLINE else UNREACHABLE
+                GoogleAuth.Failure.Kind.Untrusted -> troubleWords(SourceTrouble.Untrusted, SERVICE)
                 GoogleAuth.Failure.Kind.Refused, GoogleAuth.Failure.Kind.NeedsSignIn -> DID_NOT_TAKE
                 GoogleAuth.Failure.Kind.Changed -> NEEDS_UPDATE
             }
@@ -157,7 +163,9 @@ class KeepAccount(
                 auth.access(GoogleAuth.Master(account.email, account.token), account.deviceId, KeepApi.SCOPES, KeepApi.APP, clock)
             } catch (e: GoogleAuth.Failure) {
                 throw when (e.kind) {
-                    GoogleAuth.Failure.Kind.Unreachable -> Trouble(OFFLINE)
+                    GoogleAuth.Failure.Kind.Unreachable -> Trouble(troubleWords(e.trouble, SERVICE), unreached = e.trouble)
+                    // Not a matter of reach: nothing waits for it, and the line names the certificate.
+                    GoogleAuth.Failure.Kind.Untrusted -> Trouble(troubleWords(SourceTrouble.Untrusted, SERVICE))
                     GoogleAuth.Failure.Kind.Changed -> Trouble(NEEDS_UPDATE)
                     GoogleAuth.Failure.Kind.Refused -> Trouble(DROPPED, signedOut = true).also { dropIf(account, DROPPED) }
                     GoogleAuth.Failure.Kind.NeedsSignIn -> Trouble(SIGN_IN_AGAIN, signedOut = true).also { dropIf(account, SIGN_IN_AGAIN) }
@@ -225,7 +233,9 @@ class KeepAccount(
         const val DROPPED = "signed out by google: sign in again"
         const val SIGN_IN_AGAIN = "google wants you to sign in again"
         const val UNREADABLE = "this phone could not open the saved sign-in: sign in again"
-        const val OFFLINE = "offline: showing your lists as last read"
+        /** The service as every line names it. */
+        const val SERVICE = "google keep"
+        const val SIGN_IN_OFFLINE = "offline: the phone does not reach the internet now; sign in again once it does"
         const val NEEDS_UPDATE = "this provider needs an update"
         const val UNREACHABLE = "cannot reach google: check that the phone is online, then sign in again"
         const val DID_NOT_TAKE = "the sign-in did not finish: sign in again"

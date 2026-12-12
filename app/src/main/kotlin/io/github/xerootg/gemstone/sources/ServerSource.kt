@@ -15,6 +15,12 @@ interface ServerSource : MediaSource {
     fun retry()
 
     /**
+     * Sends what waited on the phone for this server, each change once; called now and then while
+     * the phone has a network, so a server that was down gets it once it answers again.
+     */
+    fun sendWaiting() {}
+
+    /**
      * What this server offers the marketplace, shown under [label], the name the owner knows the
      * account by; null for a server with nothing to offer there.
      */
